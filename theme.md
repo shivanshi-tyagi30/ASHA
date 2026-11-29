@@ -1,0 +1,152 @@
+# ASHA — Mobile Theme Contract
+
+Status: required for every screen and component in the ASHA mobile app.
+
+## Direction and source
+
+ASHA is a mobile app being built for the Wispr hackathon. Its visual direction must remain aligned with Wispr Flow: warm, calm, minimal, approachable, and polished. Use generous space, warm paper-like surfaces, strong typography, restrained purple accents, and simple controls.
+
+This document defines ASHA's implementation tokens. They are project choices inspired by Wispr Flow, **not verified official Wispr brand tokens**. The Wispr Flow website (https://wisprflow.ai/) could not be inspected during preparation because access returned HTTP 403. When official brand assets or reference screenshots are supplied, reconcile this document with those references before changing the implementation. Do not present ASHA as an official Wispr product or reuse Wispr logos without authorization.
+
+ASHA's features, audience, and information architecture are still being discussed. This contract defines presentation without inventing product requirements. Voice-related patterns below apply only if the agreed product includes voice input.
+
+## Non-negotiable rules
+
+- Use the tokens in this file across onboarding, navigation, forms, dialogs, empty states, and loading and error states.
+- Ship a consistent light theme first. Do not introduce dark screens or an independent dark palette without updating this contract.
+- Keep backgrounds warm and typography dark. Purple is an accent for actions, focus, and selection; it must not dominate every surface.
+- Use one primary action per screen or modal. Keep secondary actions visually quieter.
+- Avoid neon colors, rainbow gradients, glass effects, heavy shadows, busy textures, and decorative dashboard styling.
+- Do not invent screen-specific colors, font families, spacing scales, or button styles. Extend this document first when a new token is necessary.
+- Preserve ASHA's name and identity. Visual alignment with Wispr Flow does not mean copying its wordmark, illustrations, or marketing content.
+
+## Color tokens
+
+These hex values are the fixed ASHA palette until this contract is revised.
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `color.background` | `#F7F5F0` | Default screen background; warm paper |
+| `color.surface` | `#FFFEFA` | Cards, sheets, inputs, elevated content |
+| `color.surfaceMuted` | `#EFECE5` | Quiet groups, disabled backgrounds |
+| `color.textPrimary` | `#242321` | Titles, body text, important icons |
+| `color.textSecondary` | `#625E58` | Supporting text and field hints |
+| `color.textDisabled` | `#76716A` | Disabled content only |
+| `color.border` | `#DED9CF` | Decorative separators and card outlines |
+| `color.controlBorder` | `#817A70` | Input or control outlines needed for identification |
+| `color.accent` | `#6B4EFF` | Primary buttons, selected controls, focus |
+| `color.accentPressed` | `#5439D6` | Pressed primary action |
+| `color.accentSubtle` | `#EEE9FF` | Selected item and accent container backgrounds |
+| `color.onAccent` | `#FFFFFF` | Text and icons on solid accent |
+| `color.success` | `#286346` | Success text and icons |
+| `color.successSubtle` | `#E7F1E9` | Success containers |
+| `color.warning` | `#805500` | Warning text and icons |
+| `color.warningSubtle` | `#FFF1D6` | Warning containers |
+| `color.error` | `#AD3434` | Error text and icons |
+| `color.errorSubtle` | `#FBEAEA` | Error containers |
+| `color.scrim` | `rgba(36,35,33,0.32)` | Background behind modal sheets |
+
+Do not use decorative `color.border` as the sole visible boundary of an input. Use `color.controlBorder` where the boundary identifies an interactive control. Use semantic colors only for their stated meanings, accompanied by a label or icon.
+
+## Typography
+
+- Use **Inter** for UI text when a properly licensed font asset is available. Until then, use the platform system sans serif consistently (SF Pro on iOS; Roboto on Android). Do not fetch fonts at runtime.
+- Use **Georgia**, or the platform serif fallback, only for a short welcome or editorial hero heading. Functional screen titles and all controls remain sans serif. Do not mix multiple decorative fonts.
+- Use sentence case. Avoid all-caps navigation, widely spaced labels, and long italic passages.
+- Support system text scaling. Sizes below are logical units at the default accessibility setting, not fixed device pixels.
+
+| Role | Size / line height | Weight |
+| --- | --- | --- |
+| Welcome hero | 36 / 44 | Regular serif |
+| Screen title | 28 / 36 | 600 |
+| Section title | 20 / 28 | 600 |
+| Body | 16 / 24 | 400 |
+| Button or field label | 16 / 24 | 600 |
+| Supporting text | 14 / 20 | 400 |
+| Caption | 12 / 16 | 500 |
+
+Use captions for supplementary information only. Keep actionable text at least 14 logical units. Allow text to wrap and controls to grow; never truncate essential instructions or primary actions.
+
+## Layout, spacing, and shape
+
+- Use logical units: points on iOS, dp on Android, or the framework equivalent.
+- Spacing scale: **4, 8, 12, 16, 24, 32, 48, 64**. Use 24 for default horizontal screen padding; use 16 on compact layouts when needed.
+- Default section gap: 32. Card padding: 20, an explicit component exception to the spacing scale. Related controls: 12–16 apart.
+- Respect top and bottom safe areas, keyboards, and gesture regions. Scroll when content or text scaling requires it.
+- Prefer one content column. On tablets, center content within a 560-unit maximum width unless a product requirement warrants a different layout.
+- Corner radii: inputs and standard buttons **14**; cards **20**; bottom sheets **28** at the top; chips and compact floating controls **999**.
+- Prefer borders and surface contrast over shadows. If elevation is necessary, use one subtle shadow: black at 6% opacity, offset 0/4, blur 16; use the nearest platform equivalent.
+- Avoid placing every paragraph in a card. Use whitespace to establish hierarchy.
+
+## Component contract
+
+### Buttons
+
+- Primary: solid `accent`, `onAccent` label, minimum height 52, horizontal padding 24, radius 14.
+- Secondary: `surface`, `textPrimary`, 1-unit `controlBorder`, same sizing as primary.
+- Tertiary: text-only `textPrimary`; use `accent` when it represents a link.
+- Disabled: `surfaceMuted` with `textDisabled`; remove elevation and prevent interaction. Do not communicate state through opacity alone.
+- Loading: preserve width and action label context, show an accessible progress indicator, and prevent duplicate submission.
+- Icon-only controls require accessible names and a minimum 48-by-48 touch target.
+
+### Inputs
+
+- Use a persistent label above the field; placeholders are examples, never the only label.
+- Minimum height 52; radius 14; `surface` fill; 1-unit `controlBorder`.
+- Focus: 2-unit `accent` outline without shifting the layout.
+- Error: `error` outline plus an explanatory message below. Preserve entered content.
+- Use native keyboard types, autofill, and keyboard avoidance where appropriate.
+
+### Cards and sheets
+
+- Cards use `surface`, radius 20, and an optional 1-unit decorative border.
+- Bottom sheets use `surface`, top radius 28, a clear title, and a visible dismissal method when dismissal is allowed.
+- Avoid nested cards and stacked shadows. Destructive actions must be explicitly named.
+
+### Navigation
+
+- Use native navigation conventions with a quiet warm background.
+- If top-level destinations justify bottom tabs, use at most five. Label each icon; selected items use `accent`, others use `textSecondary`.
+- Do not choose the app's navigation structure before its features are defined.
+
+### Voice interaction, if included
+
+- Make the microphone control the clear primary action on a voice-focused screen. Use a 64-unit circular accent button with a simple microphone icon.
+- Distinguish idle, listening, processing, completed, and error with explicit text and accessible announcements; never rely only on animation or color.
+- Use a restrained waveform or pulse only during active capture. Keep stop/cancel discoverable, and clearly state when recording is active.
+- Preserve transcripts through recoverable errors. Request microphone permission in context with a short explanation.
+- Respect reduced motion. Do not use continuous decorative movement or promise transcription behavior before it is implemented.
+
+## Icons, illustration, and motion
+
+- Use one outline icon family with approximately 1.75–2-unit strokes and a default 24-unit size. Match visual weight across screens.
+- Use illustrations sparingly: simple organic shapes or line artwork in the approved palette. Do not add unrelated emoji or stock illustrations as core navigation.
+- Press feedback: 100–150 ms. Screen and sheet transitions: 200–250 ms with gentle ease-out motion.
+- Avoid bouncing, overshooting, and automatic parallax. Reduced-motion settings must disable nonessential animation.
+
+## Voice and copy
+
+Write calm, direct, human sentences. Prefer short labels such as “Continue,” “Try again,” or “Start recording” when they accurately describe the action. State errors plainly and provide a useful next step. Avoid technical jargon, exaggerated promises, and unsupported claims about privacy or AI capabilities.
+
+## Accessibility is part of the theme
+
+- Meet WCAG AA contrast: at least 4.5:1 for normal text, 3:1 for large text, and 3:1 for essential control boundaries and meaningful graphics.
+- Validate actual foreground/background combinations; token membership alone does not guarantee compliant contrast.
+- Minimum touch target: 48 by 48 logical units. Separate nearby targets adequately.
+- Support screen readers, meaningful focus order, system font scaling, reduced motion, and platform accessibility settings.
+- Pair every status color with text or another recognizable indicator. Keep focus visible wherever keyboard or assistive navigation is supported.
+
+## Implementation and review gate
+
+Centralize these values in a single theme module when the app framework is chosen. Components must consume semantic tokens instead of scattering literal colors and dimensions through screens. Keep this file and the implementation in sync. New screens must use the existing components before introducing variants.
+
+Before accepting any UI change, verify:
+
+- [ ] Warm background, dark typography, and restrained purple accents match this contract.
+- [ ] All colors, text styles, spacing, and shapes use the declared tokens or explicit component exceptions.
+- [ ] Primary, secondary, pressed, disabled, loading, focus, and error states are consistent where applicable.
+- [ ] Safe areas, keyboard behavior, compact devices, and enlarged text are handled.
+- [ ] Contrast, touch targets, screen-reader labels, and reduced motion are checked.
+- [ ] No feature, branding asset, or claim was invented to fill missing product details.
+
+Any deliberate visual deviation requires an explicit update to this document before implementation. Until official references are supplied, follow this ASHA contract consistently and retain the distinction between an inspired theme and official Wispr specifications.
