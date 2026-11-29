@@ -1,10 +1,10 @@
-# ASHA — Mobile Theme Contract
+# ASHA — Website and Mobile Theme Contract
 
-Status: required for every screen and component in the ASHA mobile app.
+Status: required for every screen, component, animation, and interaction in the ASHA website and future mobile app.
 
 ## Direction and source
 
-ASHA is a mobile app being built for the Wispr hackathon. Its visual direction must remain aligned with Wispr Flow: warm, calm, minimal, approachable, and polished. Use generous space, warm paper-like surfaces, strong typography, restrained purple accents, and simple controls.
+ASHA is being built for the Wispr hackathon as a mobile-first website, followed by a mobile app. Its visual direction must remain aligned with Wispr Flow: warm, calm, minimal, approachable, and polished. Use generous space, warm paper-like surfaces, strong typography, restrained purple accents, and simple controls.
 
 This document defines ASHA's implementation tokens. They are project choices inspired by Wispr Flow, **not verified official Wispr brand tokens**. The Wispr Flow website (https://wisprflow.ai/) could not be inspected during preparation because access returned HTTP 403. When official brand assets or reference screenshots are supplied, reconcile this document with those references before changing the implementation. Do not present ASHA as an official Wispr product or reuse Wispr logos without authorization.
 
@@ -19,6 +19,10 @@ ASHA's features, audience, and information architecture are still being discusse
 - Avoid neon colors, rainbow gradients, glass effects, heavy shadows, busy textures, and decorative dashboard styling.
 - Do not invent screen-specific colors, font families, spacing scales, or button styles. Extend this document first when a new token is necessary.
 - Preserve ASHA's name and identity. Visual alignment with Wispr Flow does not mean copying its wordmark, illustrations, or marketing content.
+
+## Website-first delivery
+
+Build responsive web layouts first and preserve the same design language when packaging or adapting ASHA for mobile. Support touch, keyboard, and pointer input; essential actions must never depend on hover. Use browser history correctly and retain visible keyboard focus. Respect safe-area insets and the mobile keyboard, avoid horizontal overflow, and keep fixed controls clear of content. The eventual app packaging approach remains open until the base stack and required native features are known.
 
 ## Color tokens
 
@@ -69,7 +73,7 @@ Use captions for supplementary information only. Keep actionable text at least 1
 
 ## Layout, spacing, and shape
 
-- Use logical units: points on iOS, dp on Android, or the framework equivalent.
+- For the website, interpret layout dimensions as CSS pixels and express typography in rem with browser zoom support. For native interfaces, use points on iOS, dp on Android, or the framework equivalent.
 - Spacing scale: **4, 8, 12, 16, 24, 32, 48, 64**. Use 24 for default horizontal screen padding; use 16 on compact layouts when needed.
 - Default section gap: 32. Card padding: 20, an explicit component exception to the spacing scale. Related controls: 12–16 apart.
 - Respect top and bottom safe areas, keyboards, and gesture regions. Scroll when content or text scaling requires it.
@@ -117,12 +121,43 @@ Use captions for supplementary information only. Keep actionable text at least 1
 - Preserve transcripts through recoverable errors. Request microphone permission in context with a short explanation.
 - Respect reduced motion. Do not use continuous decorative movement or promise transcription behavior before it is implemented.
 
-## Icons, illustration, and motion
+## Icons and illustration
 
 - Use one outline icon family with approximately 1.75–2-unit strokes and a default 24-unit size. Match visual weight across screens.
 - Use illustrations sparingly: simple organic shapes or line artwork in the approved palette. Do not add unrelated emoji or stock illustrations as core navigation.
-- Press feedback: 100–150 ms. Screen and sheet transitions: 200–250 ms with gentle ease-out motion.
-- Avoid bouncing, overshooting, and automatic parallax. Reduced-motion settings must disable nonessential animation.
+
+## Motion and interaction feel — required
+
+ASHA must feel cohesive with Wispr Flow in use, as well as in static screenshots. Aim for calm, fluid, responsive interactions: subtle feedback, smooth transitions, quiet loading states, and restrained voice animation where voice features exist. Apply this requirement throughout the website and retain it in the future mobile app.
+
+The specifications below are ASHA defaults inspired by that direction, not measured Wispr Flow animation values. Reference screenshots and recordings should guide refinement when available. Do not claim an exact interaction match until it has been compared with an actual reference.
+
+### Shared motion tokens
+
+| Token | Value | Use |
+| --- | --- | --- |
+| `motion.feedback` | 120 ms | Button press, hover, focus color changes |
+| `motion.state` | 180 ms | Small state changes and content crossfades |
+| `motion.transition` | 240 ms | Page entrances, sheets, dialogs |
+| `motion.easeOut` | `cubic-bezier(0.22, 1, 0.36, 1)` | Entrances and position changes |
+| `motion.easeStandard` | `cubic-bezier(0.4, 0, 0.2, 1)` | Feedback and crossfades |
+| `motion.distanceSmall` | 8 units | Content entrance translation |
+| `motion.pressScale` | 0.98 | Subtle press compression, where appropriate |
+
+### Required behavior
+
+- Buttons acknowledge presses immediately with the declared pressed color and optional subtle compression. Restore smoothly on release; never delay the action to wait for animation.
+- Hover feedback is quiet and available only to devices that support hover. Touch and keyboard users receive equally clear feedback.
+- Page content can enter with a short opacity transition and at most 8 units of vertical movement. Avoid elaborate exit sequences, whole-page zooming, or animating every child separately. Preserve expected browser navigation and scroll behavior.
+- Sheets slide smoothly from their edge while the scrim fades. Dialogs use a restrained fade. Keep focus management, dismissal, and background interaction correct throughout the transition.
+- Loading indicators are compact and calm. Preserve control dimensions and reserve content space to avoid jumps; show honest progress or status instead of fabricated completion percentages.
+- Empty, success, and error states use the same timing and visual language. Announce meaningful updates accessibly without stealing focus.
+- If voice capture exists, transition smoothly between idle, listening, processing, and completed states. Waveforms reflect actual capture activity; processing must have a visibly distinct status. Do not simulate a listening waveform while the microphone is inactive.
+- Keep scrolling native and responsive. Do not use scroll hijacking, automatic parallax, bouncing, overshoot, looping decorative pulses, or excessive stagger effects.
+- Prefer opacity and transform animations. Avoid `transition: all`, layout-shifting size animation, and animation that blocks input. Stop active loops when the related operation ends or the component is hidden.
+- Respect `prefers-reduced-motion` on the web and equivalent native settings: remove translation, scaling, and waveforms; use static states or immediate updates while preserving recording, loading, and error information.
+
+Centralize motion tokens alongside the color and typography tokens. Use reusable interaction components so new screens inherit the same feel. No screen may introduce its own animation style without updating this contract.
 
 ## Voice and copy
 
@@ -147,6 +182,9 @@ Before accepting any UI change, verify:
 - [ ] Primary, secondary, pressed, disabled, loading, focus, and error states are consistent where applicable.
 - [ ] Safe areas, keyboard behavior, compact devices, and enlarged text are handled.
 - [ ] Contrast, touch targets, screen-reader labels, and reduced motion are checked.
+- [ ] Transitions, button feedback, sheets, loading states, and any voice animation follow the shared motion tokens.
+- [ ] The website works with touch, keyboard, and pointer input, without hover-only actions or scroll hijacking.
+- [ ] Where Wispr Flow interaction references are available, compare the implemented behavior and document any remaining differences.
 - [ ] No feature, branding asset, or claim was invented to fill missing product details.
 
 Any deliberate visual deviation requires an explicit update to this document before implementation. Until official references are supplied, follow this ASHA contract consistently and retain the distinction between an inspired theme and official Wispr specifications.
