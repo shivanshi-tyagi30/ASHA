@@ -254,6 +254,9 @@ def _format_order_response(o: Order) -> OrderResponse:
         except Exception:
             meas = None
 
+    paid_paise = sum(p.amount_paise for p in o.payments) if o.payments else max(0, o.total_amount_paise - o.remaining_dues_paise)
+    paid_rupees = paise_to_rupees(paid_paise)
+
     return OrderResponse(
         id=o.id,
         order_number=o.order_number,
@@ -265,6 +268,7 @@ def _format_order_response(o: Order) -> OrderResponse:
         total_amount_rupees=total_rupees,
         advance_payment_rupees=paise_to_rupees(o.advance_payment_paise),
         remaining_dues_rupees=paise_to_rupees(o.remaining_dues_paise),
+        paid_amount_rupees=paid_rupees,
         material_expense_rupees=mat_rupees,
         earnings_after_material_costs_rupees=earnings_after_mat,
         labour_hours=labour_h,

@@ -1,20 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Scissors,
   Plus,
   Search,
-  Filter,
   Calendar,
   IndianRupee,
   Clock,
   CheckCircle,
+  CheckCircle2,
   AlertTriangle,
   RotateCcw,
   Edit,
   XCircle,
   Eye,
   User,
-  ArrowUpDown,
+  MoreVertical,
+  Truck,
+  Phone,
+  ArrowRight,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useLanguage, words } from '../services/preferences';
@@ -30,14 +33,17 @@ export const OrdersPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [activeMenuOrderId, setActiveMenuOrderId] = useState<number | null>(null);
 
   // Modal states
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showRescheduleModal, setShowRescheduleModal] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [showDetailModal, setShowDetailModal] = useState(false);
 
-  // Form states
+  // Form states - Create / Repeat
   const [formData, setFormData] = useState({
     customer_id: 0,
     garment_type: 'Suit',
@@ -50,11 +56,52 @@ export const OrdersPage: React.FC = () => {
     delivery_date: new Date(Date.now() + 4 * 86400000).toISOString().split('T')[0],
   });
 
+  // Form states - Edit / Update
+  const [editFormData, setEditFormData] = useState({
+    garment_type: 'Suit',
+    specifications: '',
+    design_preferences: '',
+    total_amount_rupees: 0,
+    material_expense_rupees: 0,
+    labour_hours: 0,
+    delivery_date: '',
+  });
+
+  // Form states - Payment
+  const [paymentAmount, setPaymentAmount] = useState<number>(0);
+  const [paymentMethod, setPaymentMethod] = useState<string>('Cash');
+  const [paymentNotes, setPaymentNotes] = useState<string>('');
+  const [isSubmittingPayment, setIsSubmittingPayment] = useState(false);
+
+  // Form states - Reschedule & Cancel
   const [rescheduleDate, setRescheduleDate] = useState('');
   const [cancelReason, setCancelReason] = useState('Customer request');
   const [cancelRefund, setCancelRefund] = useState(0);
 
-  useDialog(showCreateModal || showRescheduleModal || showCancelModal, () => { setShowCreateModal(false); setShowRescheduleModal(false); setShowCancelModal(false); });
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useDialog(
+    showCreateModal || showEditModal || showRescheduleModal || showCancelModal || showPaymentModal || showDetailModal,
+    () => {
+      setShowCreateModal(false);
+      setShowEditModal(false);
+      setShowRescheduleModal(false);
+      setShowCancelModal(false);
+      setShowPaymentModal(false);
+      setShowDetailModal(false);
+    }
+  );
+
+  // Close card popup menus when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setActiveMenuOrderId(null);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   useEffect(() => {
     loadData();
@@ -79,6 +126,10 @@ export const OrdersPage: React.FC = () => {
     }
   };
 
+  const notifyChange = () => {
+    window.dispatchEvent(new CustomEvent('asha-records-changed'));
+  };
+
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -95,16 +146,18 @@ export const OrdersPage: React.FC = () => {
       });
       setShowCreateModal(false);
       loadData();
+      notifyChange();
     } catch (err: any) {
       alert(err.message || 'Failed to create order');
     }
   };
 
   const handleRepeatOrder = (order: Order) => {
+    setActiveMenuOrderId(null);
     setFormData({
       customer_id: order.customer_id,
       garment_type: order.garment_type,
-      specifications: `${order.specifications || ''} (Repeat Order)`,
+      specifications: `${order.specifications || ''} (${t('Repeat Order', 'दोबारा ऑर्डर', 'Repeat Order')})`.trim(),
       design_preferences: order.design_preferences || '',
       total_amount_rupees: order.total_amount_rupees,
       advance_payment_rupees: 0,
@@ -115,10 +168,47 @@ export const OrdersPage: React.FC = () => {
     setShowCreateModal(true);
   };
 
+  const handleOpenEditModal = (order: Order) => {
+    setActiveMenuOrderId(null);
+    setSelectedOrder(order);
+    setEditFormData({
+      garment_type: order.garment_type,
+      specifications: order.specifications || '',
+      design_preferences: order.design_preferences || '',
+      total_amount_rupees: order.total_amount_rupees,
+      material_expense_rupees: order.material_expense_rupees,
+      labour_hours: order.labour_hours,
+      delivery_date: order.delivery_date.split('T')[0],
+    });
+    setShowEditModal(true);
+  };
+
+  const handleUpdateOrderSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    try {
+      await api.updateOrder(selectedOrder.id, {
+        garment_type: editFormData.garment_type,
+        specifications: editFormData.specifications,
+        design_preferences: editFormData.design_preferences,
+        total_amount_rupees: editFormData.total_amount_rupees,
+        material_expense_rupees: editFormData.material_expense_rupees,
+        labour_hours: editFormData.labour_hours,
+        delivery_date: new Date(editFormData.delivery_date).toISOString(),
+      });
+      setShowEditModal(false);
+      loadData();
+      notifyChange();
+    } catch (err: any) {
+      alert(err.message || 'Failed to update order');
+    }
+  };
+
   const handleStatusChange = async (orderId: number, newStatus: string) => {
     try {
       await api.updateOrder(orderId, { status: newStatus as any });
       loadData();
+      notifyChange();
     } catch (err: any) {
       alert(err.message || 'Failed to update order status');
     }
@@ -130,6 +220,7 @@ export const OrdersPage: React.FC = () => {
       await api.rescheduleOrder(selectedOrder.id, new Date(rescheduleDate).toISOString());
       setShowRescheduleModal(false);
       loadData();
+      notifyChange();
     } catch (err: any) {
       alert(err.message || 'Failed to reschedule');
     }
@@ -141,55 +232,135 @@ export const OrdersPage: React.FC = () => {
       await api.cancelOrder(selectedOrder.id, cancelReason, cancelRefund);
       setShowCancelModal(false);
       loadData();
+      notifyChange();
     } catch (err: any) {
       alert(err.message || 'Failed to cancel order');
     }
   };
 
-  const statusColors: Record<string, string> = {
-    pending: 'bg-warning-subtle text-warning border-warning/30',
-    in_progress: 'bg-accent-subtle text-accent border-accent/30',
-    completed: 'bg-success-subtle text-success border-success/30',
-    delivered: 'bg-surfaceMuted text-textSecondary border-borderSubtle',
-    cancelled: 'bg-error-subtle text-error border-error/30',
+  const handleOpenPaymentModal = (order: Order) => {
+    setActiveMenuOrderId(null);
+    setSelectedOrder(order);
+    setPaymentAmount(order.remaining_dues_rupees);
+    setPaymentMethod('Cash');
+    setPaymentNotes('');
+    setShowPaymentModal(true);
+  };
+
+  const handlePaymentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedOrder || paymentAmount <= 0) return;
+    try {
+      setIsSubmittingPayment(true);
+      await api.recordPayment({
+        customer_id: selectedOrder.customer_id,
+        order_id: selectedOrder.id,
+        amount_rupees: paymentAmount,
+        payment_method: paymentMethod,
+        notes: paymentNotes || `Payment recorded for order ${selectedOrder.order_number}`,
+      });
+      setShowPaymentModal(false);
+      loadData();
+      notifyChange();
+    } catch (err: any) {
+      alert(err.message || 'Failed to record payment');
+    } finally {
+      setIsSubmittingPayment(false);
+    }
+  };
+
+  const getStatusBadge = (status: string) => {
+    switch (status) {
+      case 'pending':
+        return {
+          label: t('Pending', 'शुरू करना है', 'Pending'),
+          className: 'bg-warning-subtle text-warning border-warning/30',
+          icon: Clock,
+        };
+      case 'in_progress':
+        return {
+          label: t('In Progress', 'काम जारी है', 'In Progress'),
+          className: 'bg-accent-subtle text-accent border-accent/30',
+          icon: Scissors,
+        };
+      case 'completed':
+        return {
+          label: t('Ready', 'तैयार है', 'Ready'),
+          className: 'bg-success-subtle text-success border-success/30',
+          icon: CheckCircle,
+        };
+      case 'delivered':
+        return {
+          label: t('Delivered', 'डिलीवर हुआ', 'Delivered'),
+          className: 'bg-surfaceMuted text-textSecondary border-borderSubtle',
+          icon: CheckCircle2,
+        };
+      case 'cancelled':
+        return {
+          label: t('Cancelled', 'रद्द किया', 'Cancelled'),
+          className: 'bg-error-subtle text-error border-error/30',
+          icon: XCircle,
+        };
+      default:
+        return {
+          label: status.replace('_', ' '),
+          className: 'bg-surfaceMuted text-textSecondary border-borderSubtle',
+          icon: Clock,
+        };
+    }
   };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6 pb-24">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-5 pb-24">
       {/* Top Controls Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-textPrimary tracking-tight">{t('Your orders', 'आपके काम', 'Aapke kaam')}</h1>
-          <p className="text-sm text-textSecondary">
+          <h1 className="text-2xl sm:text-3xl font-bold text-textPrimary tracking-tight">
+            {t('Your orders', 'आपके काम', 'Aapke kaam')}
+          </h1>
+          <p className="text-sm text-textSecondary mt-0.5">
             {t('See what is ready, what is due and what money is still to collect.', 'तैयार काम, डिलीवरी और बाकी पैसे देखिए।', 'Taiyar kaam, delivery aur baaki paise dekhiye.')}
           </p>
         </div>
 
         <button
-          onClick={() => setShowCreateModal(true)}
-          className="flex items-center space-x-2 bg-accent hover:bg-accent-pressed text-onAccent px-5 py-3 rounded-control text-sm font-semibold shadow-subtle transition-colors active:scale-[0.98]"
+          onClick={() => {
+            setFormData({
+              customer_id: customers.length > 0 ? customers[0].id : 0,
+              garment_type: 'Suit',
+              specifications: '',
+              design_preferences: '',
+              total_amount_rupees: 850,
+              advance_payment_rupees: 0,
+              material_expense_rupees: 0,
+              labour_hours: 0,
+              delivery_date: new Date(Date.now() + 4 * 86400000).toISOString().split('T')[0],
+            });
+            setShowCreateModal(true);
+          }}
+          className="flex items-center justify-center space-x-2 bg-accent hover:bg-accent-pressed text-onAccent px-5 py-3 rounded-control text-sm font-semibold shadow-subtle transition-colors active:scale-[0.98] min-h-[48px]"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-5 h-5" />
           <span>{t('New order', 'नया काम', 'Naya kaam')}</span>
         </button>
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="bg-surface rounded-card p-4 border border-borderSubtle shadow-subtle flex flex-col md:flex-row items-center justify-between gap-4">
+      <div className="bg-surface rounded-card p-3.5 sm:p-4 border border-borderSubtle shadow-subtle flex flex-col md:flex-row items-center justify-between gap-3">
         {/* Status Filter Tabs */}
-        <div className="flex items-center space-x-1 overflow-x-auto w-full md:w-auto pb-2 md:pb-0">
+        <div className="flex items-center space-x-1.5 overflow-x-auto w-full md:w-auto pb-1.5 md:pb-0">
           {[
-            { id: 'all', label: 'All Orders' },
-            { id: 'pending', label: 'Pending' },
-            { id: 'in_progress', label: 'In Progress' },
-            { id: 'completed', label: 'Completed' },
-            { id: 'delivered', label: 'Delivered' },
-            { id: 'cancelled', label: 'Cancelled' },
+            { id: 'all', label: t('All Orders', 'सभी काम', 'All Orders') },
+            { id: 'pending', label: t('Pending', 'शुरू करना है', 'Pending') },
+            { id: 'in_progress', label: t('In Progress', 'काम जारी है', 'In Progress') },
+            { id: 'completed', label: t('Ready', 'तैयार है', 'Ready') },
+            { id: 'delivered', label: t('Delivered', 'डिलीवर हुआ', 'Delivered') },
+            { id: 'cancelled', label: t('Cancelled', 'रद्द', 'Cancelled') },
           ].map((tab) => (
             <button
               key={tab.id}
               onClick={() => setStatusFilter(tab.id)}
-              className={`px-3 py-1.5 rounded-chip text-xs font-semibold whitespace-nowrap transition-colors ${
+              className={`px-3 py-1.5 rounded-chip text-xs font-semibold whitespace-nowrap transition-colors min-h-[36px] ${
                 statusFilter === tab.id
                   ? 'bg-accent text-onAccent'
                   : 'bg-surface text-textSecondary hover:bg-surfaceMuted'
@@ -207,177 +378,378 @@ export const OrdersPage: React.FC = () => {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search customer, order #, or dress..."
-            className="w-full pl-9 pr-4 py-2 bg-background border border-controlBorder rounded-control text-xs text-textPrimary focus:outline-none focus:ring-1 focus:ring-accent"
+            placeholder={t('Search customer or dress...', 'ग्राहक या कपड़ा खोजें...', 'Search customer or dress...')}
+            className="w-full pl-9 pr-4 py-2 min-h-[44px] bg-background border border-controlBorder rounded-control text-xs text-textPrimary focus:outline-none focus:ring-1 focus:ring-accent"
           />
         </div>
       </div>
 
-      {/* Orders List / Table */}
+      {/* Orders List / Grid */}
       {loading ? (
-        <div className="text-center py-12 text-textSecondary text-sm">Loading orders...</div>
+        <div className="text-center py-12 text-textSecondary text-sm font-medium">
+          {t('Loading orders...', 'काम लोड हो रहा है...', 'Loading orders...')}
+        </div>
       ) : orders.length === 0 ? (
         <div className="bg-surface rounded-card p-12 text-center border border-borderSubtle">
           <Scissors className="w-12 h-12 text-textDisabled mx-auto mb-3" />
-          <h3 className="text-base font-semibold text-textPrimary">No orders found</h3>
-          <p className="text-xs text-textSecondary mt-1">Try changing your filters or speak to create a new order.</p>
+          <h3 className="text-base font-semibold text-textPrimary">
+            {t('No orders found', 'कोई काम नहीं मिला', 'No orders found')}
+          </h3>
+          <p className="text-xs text-textSecondary mt-1">
+            {t('Try changing your filters or speak to create a new order.', 'फ़िल्टर बदलें या बोलकर नया काम दर्ज करें।', 'Filter badlein ya bolkar naya kaam likhein.')}
+          </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {orders.map((order) => {
             const isOverdue =
-              new Date(order.delivery_date) < new Date() &&
-              (order.status === 'pending' || order.status === 'in_progress');
+              order.status !== 'delivered' &&
+              order.status !== 'cancelled' &&
+              new Date(order.delivery_date) < new Date();
+
+            const totalAmount = order.total_amount_rupees;
+            const balanceDue = order.remaining_dues_rupees;
+            const paidAmount = order.paid_amount_rupees ?? Math.max(0, totalAmount - balanceDue);
+            const isFullyPaid = balanceDue <= 0;
+            const badge = getStatusBadge(order.status);
+            const StatusIcon = badge.icon;
+            const isMenuOpen = activeMenuOrderId === order.id;
 
             return (
               <div
                 key={order.id}
-                className={`bg-surface rounded-card p-5 border shadow-subtle flex flex-col justify-between transition-colors hover:border-accent/40 ${
+                className={`bg-surface rounded-card p-4 sm:p-5 border shadow-subtle flex flex-col justify-between transition-colors hover:border-accent/40 relative ${
                   isOverdue ? 'border-error/50 bg-error-subtle/10' : 'border-borderSubtle'
                 }`}
               >
                 <div>
-                  {/* Top order meta */}
-                  <div className="flex items-start justify-between mb-3">
-                    <div>
-                      <span className="text-[11px] font-mono text-textSecondary block">{order.order_number}</span>
-                      <h3 className="font-bold text-textPrimary text-base mt-0.5">{order.customer_name}</h3>
-                    </div>
-                    <span
-                      className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-chip border uppercase tracking-wider ${
-                        statusColors[order.status] || 'bg-surfaceMuted text-textSecondary'
-                      }`}
-                    >
-                      {order.status.replace('_', ' ')}
-                    </span>
-                  </div>
-
-                  {/* Garment details */}
-                  <div className="text-xs text-textSecondary space-y-1 mb-4">
-                    <div className="flex items-center space-x-1.5 text-textPrimary font-medium">
-                      <Scissors className="w-3.5 h-3.5 text-accent" />
-                      <span>{order.garment_type}</span>
-                    </div>
-                    {order.specifications && (
-                      <p className="line-clamp-2 text-textSecondary italic">"{order.specifications}"</p>
-                    )}
-                  </div>
-
-                  {/* Financial Breakdown */}
-                  <div className="grid grid-cols-3 gap-2 bg-surfaceMuted p-2.5 rounded-control text-xs mb-4">
-                    <div>
-                      <span className="text-textSecondary text-[10px] block">Total</span>
-                      <span className="font-bold text-textPrimary">₹{order.total_amount_rupees}</span>
-                    </div>
-                    <div>
-                      <span className="text-textSecondary text-[10px] block">Advance</span>
-                      <span className="font-semibold text-success">₹{order.advance_payment_rupees}</span>
-                    </div>
-                    <div>
-                      <span className="text-textSecondary text-[10px] block">Dues</span>
-                      <span className={`font-bold ${order.remaining_dues_rupees > 0 ? 'text-error' : 'text-textDisabled'}`}>
-                        ₹{order.remaining_dues_rupees}
+                  {/* Top Order Meta: Customer Name (PRIMARY) & Status Badge */}
+                  <div className="flex items-start justify-between gap-3 mb-2.5">
+                    <div className="min-w-0 flex-1">
+                      <h2
+                        className="font-bold text-textPrimary text-base sm:text-lg leading-snug truncate"
+                        title={order.customer_name}
+                      >
+                        {order.customer_name}
+                      </h2>
+                      <span className="text-[11px] font-mono text-textSecondary block mt-0.5">
+                        {order.order_number}
                       </span>
                     </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`text-[11px] font-semibold px-2.5 py-1 rounded-chip border flex items-center gap-1.5 ${badge.className}`}
+                      >
+                        <StatusIcon className="w-3 h-3 shrink-0" />
+                        <span>{badge.label}</span>
+                      </span>
+
+                      {/* Secondary Options Menu Trigger */}
+                      <div className="relative">
+                        <button
+                          onClick={() => setActiveMenuOrderId(isMenuOpen ? null : order.id)}
+                          aria-label={t('More actions', 'और विकल्प', 'More options')}
+                          className="p-1.5 rounded-control text-textSecondary hover:text-textPrimary hover:bg-surfaceMuted transition-colors min-h-[36px] min-w-[36px] flex items-center justify-center"
+                        >
+                          <MoreVertical className="w-4 h-4" />
+                        </button>
+
+                        {/* Secondary Dropdown Menu */}
+                        {isMenuOpen && (
+                          <div
+                            ref={menuRef}
+                            className="absolute right-0 top-full mt-1 w-44 bg-surface rounded-control border border-borderSubtle shadow-xl py-1 z-30 text-xs"
+                          >
+                            <button
+                              onClick={() => {
+                                setActiveMenuOrderId(null);
+                                setSelectedOrder(order);
+                                setShowDetailModal(true);
+                              }}
+                              className="w-full text-left px-3 py-2 flex items-center space-x-2 text-textPrimary hover:bg-surfaceMuted"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-accent" />
+                              <span>{t('View Details', 'विवरण देखें', 'View Details')}</span>
+                            </button>
+                            {order.status !== 'cancelled' && (
+                              <button
+                                onClick={() => handleOpenEditModal(order)}
+                                className="w-full text-left px-3 py-2 flex items-center space-x-2 text-textPrimary hover:bg-surfaceMuted"
+                              >
+                                <Edit className="w-3.5 h-3.5 text-accent" />
+                                <span>{t('Update Order', 'बदलाव करें', 'Update Order')}</span>
+                              </button>
+                            )}
+                            {order.status !== 'delivered' && order.status !== 'cancelled' && (
+                              <button
+                                onClick={() => {
+                                  setActiveMenuOrderId(null);
+                                  setSelectedOrder(order);
+                                  setRescheduleDate(order.delivery_date.split('T')[0]);
+                                  setShowRescheduleModal(true);
+                                }}
+                                className="w-full text-left px-3 py-2 flex items-center space-x-2 text-textPrimary hover:bg-surfaceMuted"
+                              >
+                                <Calendar className="w-3.5 h-3.5 text-warning" />
+                                <span>{t('Reschedule', 'तारीख बदलें', 'Reschedule')}</span>
+                              </button>
+                            )}
+                            <button
+                              onClick={() => handleRepeatOrder(order)}
+                              className="w-full text-left px-3 py-2 flex items-center space-x-2 text-textPrimary hover:bg-surfaceMuted"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5 text-accent" />
+                              <span>{t('Repeat Order', 'दोबारा बनाएं', 'Repeat Order')}</span>
+                            </button>
+                            {order.status !== 'cancelled' && (
+                              <button
+                                onClick={() => {
+                                  setActiveMenuOrderId(null);
+                                  setSelectedOrder(order);
+                                  setCancelRefund(order.advance_payment_rupees || 0);
+                                  setShowCancelModal(true);
+                                }}
+                                className="w-full text-left px-3 py-2 flex items-center space-x-2 text-error hover:bg-error-subtle border-t border-borderSubtle/60 mt-1"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>{t('Cancel Order', 'ऑर्डर रद्द करें', 'Cancel Order')}</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
 
-                  {/* Historical Measurements Snapshot badge if available */}
-                  {order.historical_measurements && (
-                    <div className="text-[11px] text-textSecondary bg-background p-2 rounded-control mb-4 border border-borderSubtle">
-                      <span className="font-semibold text-accent block mb-0.5">Measurements Snapshot:</span>
-                      <div className="flex flex-wrap gap-2 text-[10px]">
-                        {Object.entries(order.historical_measurements)
-                          .filter(([_, v]) => typeof v === 'number')
-                          .slice(0, 4)
-                          .map(([k, v]) => (
-                            <span key={k} className="bg-surface px-1.5 py-0.5 rounded border border-borderSubtle">
-                              {k}: {v}"
-                            </span>
-                          ))}
-                      </div>
+                  {/* Garment Details & Specifications */}
+                  <div className="text-xs text-textSecondary mb-3">
+                    <div className="flex items-center space-x-1.5 text-textPrimary font-medium">
+                      <Scissors className="w-3.5 h-3.5 text-accent shrink-0" />
+                      <span className="font-semibold text-sm">{order.garment_type}</span>
+                      {order.specifications && (
+                        <span className="text-textSecondary font-normal truncate">
+                          • {order.specifications}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Financial Breakdown: Total Amount, Paid, Balance Due */}
+                  <div className="grid grid-cols-3 gap-2 bg-surfaceMuted p-2.5 rounded-control text-xs mb-3 border border-borderSubtle/60">
+                    <div>
+                      <span className="text-textSecondary text-[10px] block font-medium">
+                        {t('Total Amount', 'कुल रकम', 'Total Amount')}
+                      </span>
+                      <span className="font-bold text-textPrimary text-sm block mt-0.5">
+                        ₹{totalAmount}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="text-textSecondary text-[10px] block font-medium">
+                        {t('Paid', 'मिले हुए', 'Paid')}
+                      </span>
+                      <span className="font-bold text-success text-sm block mt-0.5">
+                        ₹{paidAmount}
+                      </span>
+                    </div>
+
+                    <div>
+                      <span className="text-textSecondary text-[10px] block font-medium">
+                        {t('Balance Due', 'बाकी पैसे', 'Balance Due')}
+                      </span>
+                      {isFullyPaid ? (
+                        <span className="inline-flex items-center text-[11px] font-bold text-success mt-0.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 mr-1 shrink-0" />
+                          <span>{t('Fully Paid', 'पूरा मिला', 'Fully Paid')}</span>
+                        </span>
+                      ) : (
+                        <span className="font-bold text-error text-sm block mt-0.5">
+                          ₹{balanceDue}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Outstanding Payment Alert for Completed/Delivered orders or Overdue */}
+                  {balanceDue > 0 && order.status !== 'cancelled' && (
+                    <div
+                      className={`rounded-control px-2.5 py-1.5 text-xs font-semibold flex items-center justify-between mb-3 border ${
+                        order.status === 'delivered' || isOverdue
+                          ? 'bg-error-subtle/50 text-error border-error/30'
+                          : 'bg-warning-subtle/40 text-warning border-warning/30'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                        <span>
+                          {order.status === 'delivered'
+                            ? t('Payment pending on delivered work', 'डिलीवर काम के पैसे बाकी हैं', 'Payment pending')
+                            : t('Payment to collect', 'पैसे लेने बाकी हैं', 'Payment to collect')}
+                        </span>
+                      </span>
+                      <span className="font-bold">₹{balanceDue}</span>
                     </div>
                   )}
 
-                  {/* Delivery date & Overdue indicator */}
-                  <div className="flex items-center justify-between text-xs mb-4">
+                  {/* Date Display (Delivery Due, Delivered On, or Order Date) */}
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs py-2 px-2.5 bg-background rounded-control mb-3 border border-borderSubtle">
                     <div className="flex items-center space-x-1.5 text-textSecondary">
-                      <Calendar className="w-3.5 h-3.5 text-accent" />
-                      <span>{new Date(order.delivery_date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                      <Calendar className="w-3.5 h-3.5 text-accent shrink-0" />
+                      <span>
+                        {order.status === 'delivered' ? (
+                          <>
+                            <span className="font-semibold text-textPrimary">
+                              {t('Delivered On:', 'डिलीवर हुआ:', 'Delivered On:')}
+                            </span>{' '}
+                            {new Date(order.updated_at || order.delivery_date).toLocaleDateString(
+                              language === 'Hindi' ? 'hi-IN' : 'en-IN',
+                              { day: 'numeric', month: 'short', year: 'numeric' }
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span className="font-semibold text-textPrimary">
+                              {t('Delivery Due:', 'डिलीवरी तारीख:', 'Delivery Due:')}
+                            </span>{' '}
+                            {new Date(order.delivery_date).toLocaleDateString(
+                              language === 'Hindi' ? 'hi-IN' : 'en-IN',
+                              { day: 'numeric', month: 'short', year: 'numeric' }
+                            )}
+                          </>
+                        )}
+                      </span>
                     </div>
+
                     {isOverdue && (
-                      <span className="text-[11px] font-bold text-error flex items-center space-x-1">
-                        <AlertTriangle className="w-3 h-3" />
-                        <span>Overdue!</span>
+                      <span className="text-[11px] font-bold text-error bg-error-subtle px-2 py-0.5 rounded-chip flex items-center space-x-1 border border-error/30">
+                        <AlertTriangle className="w-3 h-3 shrink-0" />
+                        <span>{t('Overdue!', 'तारीख निकल गई!', 'Overdue!')}</span>
                       </span>
                     )}
                   </div>
                 </div>
 
-                {/* Bottom Actions */}
-                <div className="pt-3 border-t border-borderSubtle flex items-center justify-between gap-2 text-xs">
-                  {/* Status quick toggle */}
-                  {order.status === 'pending' && (
-                    <button
-                      onClick={() => handleStatusChange(order.id, 'in_progress')}
-                      className="px-2.5 py-1.5 bg-accent-subtle text-accent rounded-control font-semibold hover:bg-accent hover:text-onAccent transition-colors"
-                    >
-                      Start Work
-                    </button>
-                  )}
-                  {order.status === 'in_progress' && (
-                    <button
-                      onClick={() => handleStatusChange(order.id, 'completed')}
-                      className="px-2.5 py-1.5 bg-success-subtle text-success rounded-control font-semibold hover:bg-success hover:text-onAccent transition-colors"
-                    >
-                      Mark Complete
-                    </button>
-                  )}
-                  {order.status === 'completed' && (
-                    <button
-                      onClick={() => handleStatusChange(order.id, 'delivered')}
-                      className="px-2.5 py-1.5 bg-surfaceMuted text-textPrimary rounded-control font-semibold hover:bg-borderSubtle transition-colors"
-                    >
-                      Mark Delivered
-                    </button>
-                  )}
+                {/* Bottom Dynamic Action Buttons */}
+                <div className="pt-3 border-t border-borderSubtle space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {/* Pending orders: Start Work & Reschedule */}
+                    {order.status === 'pending' && (
+                      <>
+                        <button
+                          onClick={() => handleStatusChange(order.id, 'in_progress')}
+                          className="flex-1 min-h-[44px] flex items-center justify-center space-x-1.5 px-3 py-2 bg-accent text-onAccent rounded-control font-semibold text-xs shadow-subtle hover:bg-accent-pressed active:scale-[0.98] transition-colors"
+                        >
+                          <Scissors className="w-4 h-4 shrink-0" />
+                          <span>{t('Start Work', 'काम शुरू करें', 'Start Work')}</span>
+                        </button>
+                        <button
+                          onClick={() => {
+                            setSelectedOrder(order);
+                            setRescheduleDate(order.delivery_date.split('T')[0]);
+                            setShowRescheduleModal(true);
+                          }}
+                          className="flex items-center justify-center space-x-1.5 min-h-[44px] px-3 py-2 border border-borderSubtle bg-surface text-textPrimary hover:bg-surfaceMuted rounded-control font-semibold text-xs transition-colors"
+                        >
+                          <Calendar className="w-4 h-4 text-warning shrink-0" />
+                          <span>{t('Reschedule', 'तारीख बदलें', 'Reschedule')}</span>
+                        </button>
+                      </>
+                    )}
 
-                  <div className="flex items-center space-x-1.5 ml-auto">
-                    {/* Repeat Order Button */}
-                    <button
-                      onClick={() => handleRepeatOrder(order)}
-                      title="Repeat this exact order for customer"
-                      className="p-1.5 rounded-control text-textSecondary hover:text-accent hover:bg-accent-subtle transition-colors"
-                    >
-                      <RotateCcw className="w-4 h-4" />
-                    </button>
+                    {/* In-progress orders: Mark Completed & Update Order */}
+                    {order.status === 'in_progress' && (
+                      <>
+                        <button
+                          onClick={() => handleStatusChange(order.id, 'completed')}
+                          className="flex-1 min-h-[44px] flex items-center justify-center space-x-1.5 px-3 py-2 bg-success text-onAccent rounded-control font-semibold text-xs shadow-subtle hover:opacity-95 active:scale-[0.98] transition-colors"
+                        >
+                          <CheckCircle className="w-4 h-4 shrink-0" />
+                          <span>{t('Mark Completed', 'तैयार मार्क करें', 'Mark Completed')}</span>
+                        </button>
+                        <button
+                          onClick={() => handleOpenEditModal(order)}
+                          className="flex items-center justify-center space-x-1.5 min-h-[44px] px-3 py-2 border border-borderSubtle bg-surface text-textPrimary hover:bg-surfaceMuted rounded-control font-semibold text-xs transition-colors"
+                        >
+                          <Edit className="w-4 h-4 text-accent shrink-0" />
+                          <span>{t('Update Order', 'बदलाव करें', 'Update Order')}</span>
+                        </button>
+                      </>
+                    )}
 
-                    {/* Reschedule Button */}
-                    <button
-                      onClick={() => {
-                        setSelectedOrder(order);
-                        setRescheduleDate(order.delivery_date.split('T')[0]);
-                        setShowRescheduleModal(true);
-                      }}
-                      title="Reschedule delivery date"
-                      className="p-1.5 rounded-control text-textSecondary hover:text-warning hover:bg-warning-subtle transition-colors"
-                    >
-                      <Calendar className="w-4 h-4" />
-                    </button>
-
-                    {/* Cancel Order Button */}
-                    {order.status !== 'cancelled' && (
+                    {/* Completed orders: Mark Delivered */}
+                    {order.status === 'completed' && (
                       <button
-                        onClick={() => {
-                          setSelectedOrder(order);
-                          setShowCancelModal(true);
-                        }}
-                        title="Cancel order"
-                        className="p-1.5 rounded-control text-textSecondary hover:text-error hover:bg-error-subtle transition-colors"
+                        onClick={() => handleStatusChange(order.id, 'delivered')}
+                        className="flex-1 min-h-[44px] flex items-center justify-center space-x-1.5 px-4 py-2 bg-accent text-onAccent rounded-control font-semibold text-xs shadow-subtle hover:bg-accent-pressed active:scale-[0.98] transition-colors"
                       >
-                        <XCircle className="w-4 h-4" />
+                        <Truck className="w-4 h-4 shrink-0" />
+                        <span>{t('Mark Delivered', 'डिलीवर करें', 'Mark Delivered')}</span>
                       </button>
                     )}
+
+                    {/* Delivered orders: View Details & Repeat Order prioritised */}
+                    {order.status === 'delivered' && (
+                      <>
+                        <button
+                          onClick={() => {
+                            setSelectedOrder(order);
+                            setShowDetailModal(true);
+                          }}
+                          className="flex-1 min-h-[44px] flex items-center justify-center space-x-1.5 px-3 py-2 border border-borderSubtle bg-surface text-textPrimary hover:bg-surfaceMuted rounded-control font-semibold text-xs transition-colors"
+                        >
+                          <Eye className="w-4 h-4 text-accent shrink-0" />
+                          <span>{t('View Details', 'विवरण देखें', 'View Details')}</span>
+                        </button>
+                        <button
+                          onClick={() => handleRepeatOrder(order)}
+                          className="flex-1 min-h-[44px] flex items-center justify-center space-x-1.5 px-3 py-2 bg-accent-subtle text-accent hover:bg-accent hover:text-onAccent rounded-control font-semibold text-xs transition-colors"
+                        >
+                          <RotateCcw className="w-4 h-4 shrink-0" />
+                          <span>{t('Repeat Order', 'दोबारा बनाएं', 'Repeat Order')}</span>
+                        </button>
+                      </>
+                    )}
+
+                    {/* Cancelled orders: View Details & Rebook Order */}
+                    {order.status === 'cancelled' && (
+                      <>
+                        <button
+                          onClick={() => {
+                            setSelectedOrder(order);
+                            setShowDetailModal(true);
+                          }}
+                          className="flex-1 min-h-[44px] flex items-center justify-center space-x-1.5 px-3 py-2 border border-borderSubtle bg-surface text-textPrimary hover:bg-surfaceMuted rounded-control font-semibold text-xs transition-colors"
+                        >
+                          <Eye className="w-4 h-4 text-accent shrink-0" />
+                          <span>{t('View Details', 'विवरण देखें', 'View Details')}</span>
+                        </button>
+                        <button
+                          onClick={() => handleRepeatOrder(order)}
+                          className="flex-1 min-h-[44px] flex items-center justify-center space-x-1.5 px-3 py-2 bg-surfaceMuted text-textPrimary hover:bg-borderSubtle rounded-control font-semibold text-xs transition-colors"
+                        >
+                          <RotateCcw className="w-4 h-4 shrink-0" />
+                          <span>{t('Rebook Order', 'नया बनाएं', 'Rebook Order')}</span>
+                        </button>
+                      </>
+                    )}
                   </div>
+
+                  {/* Show "Record Payment" button whenever money remains outstanding */}
+                  {balanceDue > 0 && order.status !== 'cancelled' && (
+                    <button
+                      onClick={() => handleOpenPaymentModal(order)}
+                      className="w-full min-h-[44px] flex items-center justify-center space-x-1.5 px-3 py-2 bg-success-subtle text-success border border-success/30 hover:bg-success hover:text-onAccent rounded-control font-semibold text-xs transition-colors active:scale-[0.99]"
+                    >
+                      <IndianRupee className="w-4 h-4 shrink-0" />
+                      <span>
+                        {t('Record Payment (₹', 'बाकी पैसे जमा करें (₹', 'Record Payment (₹')}
+                        {balanceDue}
+                        {')'}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
             );
@@ -385,35 +757,41 @@ export const OrdersPage: React.FC = () => {
         </div>
       )}
 
-      {/* Create / Repeat Order Modal */}
+      {/* 1. Create / Repeat Order Modal */}
       {showCreateModal && (
         <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
           <div className="bg-surface rounded-sheet max-w-xl w-full p-6 shadow-2xl border border-borderSubtle max-h-[90vh] overflow-y-auto">
-            <h2 className="text-xl font-bold text-textPrimary mb-4">Book Tailoring Order</h2>
+            <h2 className="text-xl font-bold text-textPrimary mb-4">
+              {t('Book Tailoring Order', 'सिलाई का काम लिखें', 'Book Tailoring Order')}
+            </h2>
             <form onSubmit={handleCreateOrder} className="space-y-4 text-xs">
               <div>
-                <label className="font-semibold text-textPrimary block mb-1">Customer</label>
+                <label className="font-semibold text-textPrimary block mb-1">
+                  {t('Customer', 'ग्राहक', 'Customer')}
+                </label>
                 <select
                   value={formData.customer_id}
                   onChange={(e) => setFormData({ ...formData, customer_id: parseInt(e.target.value) })}
-                  className="w-full min-h-[52px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
+                  className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
                   required
                 >
                   {customers.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.name} ({c.phone || 'No phone'})
+                      {c.name} {c.phone ? `(${c.phone})` : ''}
                     </option>
                   ))}
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="font-semibold text-textPrimary block mb-1">Garment Type</label>
+                  <label className="font-semibold text-textPrimary block mb-1">
+                    {t('Garment Type', 'कपड़े का प्रकार', 'Garment Type')}
+                  </label>
                   <select
                     value={formData.garment_type}
                     onChange={(e) => setFormData({ ...formData, garment_type: e.target.value })}
-                    className="w-full min-h-[52px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
+                    className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
                   >
                     <option value="Suit">Suit</option>
                     <option value="Blouse">Blouse</option>
@@ -421,58 +799,77 @@ export const OrdersPage: React.FC = () => {
                     <option value="Kurti">Kurti</option>
                     <option value="Anarkali">Anarkali</option>
                     <option value="Gown">Gown</option>
+                    <option value="Shirt">Shirt</option>
+                    <option value="Pant">Pant</option>
+                    <option value="Alteration">Alteration</option>
                   </select>
                 </div>
                 <div>
-                  <label className="font-semibold text-textPrimary block mb-1">Delivery Date</label>
+                  <label className="font-semibold text-textPrimary block mb-1">
+                    {t('Delivery Date', 'डिलीवरी की तारीख', 'Delivery Date')}
+                  </label>
                   <input
                     type="date"
                     value={formData.delivery_date}
                     onChange={(e) => setFormData({ ...formData, delivery_date: e.target.value })}
-                    className="w-full min-h-[52px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
+                    className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
                     required
                   />
                 </div>
               </div>
 
               <div>
-                <label className="font-semibold text-textPrimary block mb-1">Specifications &amp; Design</label>
+                <label className="font-semibold text-textPrimary block mb-1">
+                  {t('Specifications & Design', 'सिलाई व डिज़ाइन विवरण', 'Specifications & Design')}
+                </label>
                 <input
                   type="text"
                   value={formData.specifications}
                   onChange={(e) => setFormData({ ...formData, specifications: e.target.value })}
-                  placeholder="e.g. Full sleeves, deep round gala, cotton lining"
-                  className="w-full min-h-[52px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
+                  placeholder={t('e.g. Full sleeves, deep round neck, cotton lining', 'जैसे: पूरी आस्तीन, गोल गला, कॉटन अस्तर', 'e.g. Full sleeves, round gala')}
+                  className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
                 />
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="font-semibold text-textPrimary block mb-1">Total Agreed (₹)</label>
+                  <label className="font-semibold text-textPrimary block mb-1">
+                    {t('Total Agreed (₹)', 'कुल रकम (₹)', 'Total Agreed (₹)')}
+                  </label>
                   <input
                     type="number"
+                    min="0"
+                    step="1"
                     value={formData.total_amount_rupees}
                     onChange={(e) => setFormData({ ...formData, total_amount_rupees: parseFloat(e.target.value) || 0 })}
-                    className="w-full min-h-[52px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary font-bold"
+                    className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary font-bold"
                     required
                   />
                 </div>
                 <div>
-                  <label className="font-semibold text-textPrimary block mb-1">Advance (₹)</label>
+                  <label className="font-semibold text-textPrimary block mb-1">
+                    {t('Advance (₹)', 'अग्रिम पैसे (₹)', 'Advance (₹)')}
+                  </label>
                   <input
                     type="number"
+                    min="0"
+                    step="1"
                     value={formData.advance_payment_rupees}
                     onChange={(e) => setFormData({ ...formData, advance_payment_rupees: parseFloat(e.target.value) || 0 })}
-                    className="w-full min-h-[52px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary font-semibold text-success"
+                    className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary font-semibold text-success"
                   />
                 </div>
                 <div>
-                  <label className="font-semibold text-textPrimary block mb-1">Material Cost (₹)</label>
+                  <label className="font-semibold text-textPrimary block mb-1">
+                    {t('Material Cost (₹)', 'सामान का खर्च (₹)', 'Material Cost (₹)')}
+                  </label>
                   <input
                     type="number"
+                    min="0"
+                    step="1"
                     value={formData.material_expense_rupees}
                     onChange={(e) => setFormData({ ...formData, material_expense_rupees: parseFloat(e.target.value) || 0 })}
-                    className="w-full min-h-[52px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
+                    className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
                   />
                 </div>
               </div>
@@ -481,13 +878,13 @@ export const OrdersPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowCreateModal(false)}
-                  className="px-5 py-2.5 rounded-control border border-borderSubtle font-medium text-textSecondary"
+                  className="px-5 py-2.5 min-h-[44px] rounded-control border border-borderSubtle font-medium text-textSecondary hover:bg-surfaceMuted"
                 >
-                  Cancel
+                  {t('Cancel', 'रद्द करें', 'Cancel')}
                 </button>
                 <button
                   type="submit"
-                  className="px-6 py-2.5 rounded-control bg-accent text-onAccent font-semibold shadow-subtle hover:bg-accent-pressed"
+                  className="px-6 py-2.5 min-h-[44px] rounded-control bg-accent text-onAccent font-semibold shadow-subtle hover:bg-accent-pressed"
                 >
                   {t('Save order', 'काम सेव करें', 'Kaam save karein')}
                 </button>
@@ -497,78 +894,441 @@ export const OrdersPage: React.FC = () => {
         </div>
       )}
 
-      {/* Reschedule Modal */}
-      {showRescheduleModal && selectedOrder && (
+      {/* 2. Update Order Modal */}
+      {showEditModal && selectedOrder && (
+        <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
+          <div className="bg-surface rounded-sheet max-w-lg w-full p-6 shadow-2xl border border-borderSubtle max-h-[90vh] overflow-y-auto">
+            <h2 className="text-xl font-bold text-textPrimary mb-1">
+              {t('Update Order Details', 'काम में बदलाव करें', 'Update Order Details')}
+            </h2>
+            <p className="text-xs text-textSecondary mb-4">
+              {selectedOrder.customer_name} • {selectedOrder.order_number}
+            </p>
+
+            <form onSubmit={handleUpdateOrderSubmit} className="space-y-4 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="font-semibold text-textPrimary block mb-1">
+                    {t('Garment Type', 'कपड़े का प्रकार', 'Garment Type')}
+                  </label>
+                  <input
+                    type="text"
+                    value={editFormData.garment_type}
+                    onChange={(e) => setEditFormData({ ...editFormData, garment_type: e.target.value })}
+                    className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary font-semibold"
+                    required
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-textPrimary block mb-1">
+                    {t('Delivery Due Date', 'डिलीवरी तारीख', 'Delivery Due Date')}
+                  </label>
+                  <input
+                    type="date"
+                    value={editFormData.delivery_date}
+                    onChange={(e) => setEditFormData({ ...editFormData, delivery_date: e.target.value })}
+                    className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-textPrimary block mb-1">
+                  {t('Specifications & Design', 'सिलाई व डिज़ाइन विवरण', 'Specifications & Design')}
+                </label>
+                <textarea
+                  rows={2}
+                  value={editFormData.specifications}
+                  onChange={(e) => setEditFormData({ ...editFormData, specifications: e.target.value })}
+                  className="w-full p-2.5 bg-surface border border-controlBorder rounded-control text-sm text-textPrimary"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="font-semibold text-textPrimary block mb-1">
+                    {t('Total Price (₹)', 'कुल रकम (₹)', 'Total Price (₹)')}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={editFormData.total_amount_rupees}
+                    onChange={(e) => setEditFormData({ ...editFormData, total_amount_rupees: parseFloat(e.target.value) || 0 })}
+                    className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm font-bold text-textPrimary"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-textPrimary block mb-1">
+                    {t('Material Cost (₹)', 'सामान खर्च (₹)', 'Material Cost (₹)')}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="1"
+                    value={editFormData.material_expense_rupees}
+                    onChange={(e) => setEditFormData({ ...editFormData, material_expense_rupees: parseFloat(e.target.value) || 0 })}
+                    className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
+                  />
+                </div>
+                <div>
+                  <label className="font-semibold text-textPrimary block mb-1">
+                    {t('Labour Hours', 'मेहनत के घंटे', 'Labour Hours')}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={editFormData.labour_hours}
+                    onChange={(e) => setEditFormData({ ...editFormData, labour_hours: parseFloat(e.target.value) || 0 })}
+                    className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end space-x-3 pt-4 border-t border-borderSubtle">
+                <button
+                  type="button"
+                  onClick={() => setShowEditModal(false)}
+                  className="px-5 py-2.5 min-h-[44px] rounded-control border border-borderSubtle font-medium text-textSecondary hover:bg-surfaceMuted"
+                >
+                  {t('Cancel', 'रद्द करें', 'Cancel')}
+                </button>
+                <button
+                  type="submit"
+                  className="px-6 py-2.5 min-h-[44px] rounded-control bg-accent text-onAccent font-semibold shadow-subtle hover:bg-accent-pressed"
+                >
+                  {t('Update Order', 'बदलाव सेव करें', 'Update Order')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Record Payment Modal */}
+      {showPaymentModal && selectedOrder && (
         <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
           <div className="bg-surface rounded-card max-w-sm w-full p-5 shadow-2xl border border-borderSubtle">
-            <h3 className="text-base font-bold text-textPrimary mb-2">Reschedule Delivery</h3>
-            <p className="text-xs text-textSecondary mb-4">
-              Order {selectedOrder.order_number} for {selectedOrder.customer_name}.
+            <h3 className="text-lg font-bold text-textPrimary mb-1">
+              {t('Record Payment', 'पैसे जमा करें', 'Record Payment')}
+            </h3>
+            <p className="text-xs text-textSecondary mb-3">
+              {selectedOrder.customer_name} • {selectedOrder.order_number}
             </p>
-            <input
-              type="date"
-              value={rescheduleDate}
-              onChange={(e) => setRescheduleDate(e.target.value)}
-              className="w-full min-h-[52px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary mb-4"
-            />
-            <div className="flex justify-end space-x-2">
-              <button
-                onClick={() => setShowRescheduleModal(false)}
-                className="px-4 py-2 rounded-control border border-borderSubtle text-xs"
+
+            <form onSubmit={handlePaymentSubmit} className="space-y-3.5 text-xs">
+              <div className="bg-surfaceMuted p-2.5 rounded-control flex justify-between items-center">
+                <span className="text-textSecondary">{t('Outstanding Balance Due:', 'बाकी पैसे:', 'Balance Due:')}</span>
+                <span className="font-bold text-error text-sm">₹{selectedOrder.remaining_dues_rupees}</span>
+              </div>
+
+              <div>
+                <label className="font-semibold text-textPrimary block mb-1">
+                  {t('Amount Received (₹)', 'मिले हुए पैसे (₹)', 'Amount Received (₹)')}
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  max={selectedOrder.remaining_dues_rupees}
+                  step="0.01"
+                  value={paymentAmount || ''}
+                  onChange={(e) => setPaymentAmount(parseFloat(e.target.value) || 0)}
+                  className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-base font-bold text-success focus:outline-none focus:ring-1 focus:ring-accent"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-textPrimary block mb-1">
+                  {t('Payment Mode', 'भुगतान का तरीका', 'Payment Mode')}
+                </label>
+                <select
+                  value={paymentMethod}
+                  onChange={(e) => setPaymentMethod(e.target.value)}
+                  className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
+                >
+                  <option value="Cash">{t('Cash', 'नकद', 'Cash')}</option>
+                  <option value="UPI">{t('UPI / GPay / PhonePe', 'यूपीआई / ऑनलाइन', 'UPI')}</option>
+                  <option value="Bank Transfer">{t('Bank Transfer', 'बैंक ट्रांसफर', 'Bank Transfer')}</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="font-semibold text-textPrimary block mb-1">
+                  {t('Note (Optional)', 'नोट (वैकल्पिक)', 'Note (Optional)')}
+                </label>
+                <input
+                  type="text"
+                  value={paymentNotes}
+                  onChange={(e) => setPaymentNotes(e.target.value)}
+                  placeholder={t('e.g. Final payment at delivery', 'जैसे: डिलीवरी पर पूरे पैसे मिले', 'e.g. Final settlement')}
+                  className="w-full min-h-[44px] bg-surface border border-controlBorder rounded-control px-3 text-xs text-textPrimary"
+                />
+              </div>
+
+              <div className="flex justify-end space-x-2 pt-2 border-t border-borderSubtle">
+                <button
+                  type="button"
+                  onClick={() => setShowPaymentModal(false)}
+                  className="px-4 py-2 min-h-[44px] rounded-control border border-borderSubtle text-xs font-medium text-textSecondary hover:bg-surfaceMuted"
+                >
+                  {t('Dismiss', 'रद्द करें', 'Dismiss')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmittingPayment || paymentAmount <= 0}
+                  className="px-5 py-2 min-h-[44px] rounded-control bg-success text-onAccent text-xs font-semibold hover:opacity-95 disabled:opacity-50"
+                >
+                  {isSubmittingPayment ? t('Saving...', 'सेव हो रहा है...', 'Saving...') : t('Save Payment', 'जमा करें', 'Save Payment')}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 4. View Details Modal */}
+      {showDetailModal && selectedOrder && (
+        <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
+          <div className="bg-surface rounded-sheet max-w-lg w-full p-6 shadow-2xl border border-borderSubtle max-h-[90vh] overflow-y-auto space-y-4">
+            <div className="flex items-start justify-between border-b border-borderSubtle pb-3">
+              <div>
+                <h2 className="text-xl font-bold text-textPrimary leading-snug">
+                  {selectedOrder.customer_name}
+                </h2>
+                <span className="text-xs font-mono text-textSecondary">
+                  {selectedOrder.order_number}
+                </span>
+              </div>
+              <span
+                className={`text-xs font-semibold px-2.5 py-1 rounded-chip border flex items-center gap-1.5 ${
+                  getStatusBadge(selectedOrder.status).className
+                }`}
               >
-                Close
-              </button>
+                {getStatusBadge(selectedOrder.status).label}
+              </span>
+            </div>
+
+            {/* Garment and Design Details */}
+            <div className="bg-background p-3.5 rounded-control border border-borderSubtle space-y-1.5 text-xs">
+              <div className="flex items-center space-x-1.5 text-textPrimary font-semibold text-sm">
+                <Scissors className="w-4 h-4 text-accent" />
+                <span>{selectedOrder.garment_type}</span>
+              </div>
+              {selectedOrder.specifications && (
+                <p className="text-textSecondary">
+                  <span className="font-semibold text-textPrimary">{t('Specifications:', 'विवरण:', 'Specifications:')}</span>{' '}
+                  {selectedOrder.specifications}
+                </p>
+              )}
+              {selectedOrder.design_preferences && (
+                <p className="text-textSecondary">
+                  <span className="font-semibold text-textPrimary">{t('Preferences:', 'पसंद:', 'Preferences:')}</span>{' '}
+                  {selectedOrder.design_preferences}
+                </p>
+              )}
+            </div>
+
+            {/* Financial Overview */}
+            <div>
+              <h3 className="text-xs font-bold text-textSecondary uppercase tracking-wider mb-2">
+                {t('Financial Summary', 'पैसों का हिसाब', 'Financial Summary')}
+              </h3>
+              <div className="grid grid-cols-3 gap-2 bg-surfaceMuted p-3 rounded-control text-xs">
+                <div>
+                  <span className="text-textSecondary text-[10px] block font-medium">
+                    {t('Total Amount', 'कुल रकम', 'Total Amount')}
+                  </span>
+                  <span className="font-bold text-textPrimary text-base block mt-0.5">
+                    ₹{selectedOrder.total_amount_rupees}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-textSecondary text-[10px] block font-medium">
+                    {t('Paid', 'मिले हुए', 'Paid')}
+                  </span>
+                  <span className="font-bold text-success text-base block mt-0.5">
+                    ₹{selectedOrder.paid_amount_rupees ?? Math.max(0, selectedOrder.total_amount_rupees - selectedOrder.remaining_dues_rupees)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-textSecondary text-[10px] block font-medium">
+                    {t('Balance Due', 'बाकी पैसे', 'Balance Due')}
+                  </span>
+                  {selectedOrder.remaining_dues_rupees <= 0 ? (
+                    <span className="inline-flex items-center text-xs font-bold text-success mt-1">
+                      <CheckCircle2 className="w-4 h-4 mr-1 shrink-0" />
+                      <span>{t('Fully Paid', 'पूरा मिला', 'Fully Paid')}</span>
+                    </span>
+                  ) : (
+                    <span className="font-bold text-error text-base block mt-0.5">
+                      ₹{selectedOrder.remaining_dues_rupees}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Measurement Snapshot (if saved) */}
+            {selectedOrder.historical_measurements && Object.keys(selectedOrder.historical_measurements).length > 0 && (
+              <div>
+                <h3 className="text-xs font-bold text-accent uppercase tracking-wider mb-2">
+                  {t('Measurements Used For This Order', 'नाप (इस काम के लिए)', 'Measurements for this order')}
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                  {Object.entries(selectedOrder.historical_measurements)
+                    .filter(([_, v]) => typeof v === 'number')
+                    .map(([k, v]) => (
+                      <div key={k} className="bg-background p-2 rounded border border-borderSubtle">
+                        <span className="text-textSecondary text-[10px] uppercase block font-semibold">
+                          {k}
+                        </span>
+                        <span className="font-bold text-textPrimary text-sm">{v}"</span>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            )}
+
+            {/* Timeline & Dates */}
+            <div className="text-xs space-y-1.5 pt-2 border-t border-borderSubtle text-textSecondary">
+              <div className="flex justify-between">
+                <span>{t('Order Date:', 'ऑर्डर की तारीख:', 'Order Date:')}</span>
+                <span className="font-medium text-textPrimary">
+                  {new Date(selectedOrder.created_at).toLocaleDateString(language === 'Hindi' ? 'hi-IN' : 'en-IN', {
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>
+                  {selectedOrder.status === 'delivered'
+                    ? t('Delivered On:', 'डिलीवर हुआ:', 'Delivered On:')
+                    : t('Delivery Due:', 'डिलीवरी तारीख:', 'Delivery Due:')}
+                </span>
+                <span className="font-medium text-textPrimary">
+                  {new Date(selectedOrder.status === 'delivered' ? (selectedOrder.updated_at || selectedOrder.delivery_date) : selectedOrder.delivery_date).toLocaleDateString(
+                    language === 'Hindi' ? 'hi-IN' : 'en-IN',
+                    { day: 'numeric', month: 'short', year: 'numeric' }
+                  )}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex justify-end pt-3 border-t border-borderSubtle">
               <button
-                onClick={handleRescheduleSubmit}
-                className="px-4 py-2 rounded-control bg-accent text-onAccent text-xs font-semibold"
+                onClick={() => setShowDetailModal(false)}
+                className="px-5 py-2.5 min-h-[44px] rounded-control bg-accent text-onAccent text-xs font-semibold hover:bg-accent-pressed"
               >
-                Confirm Reschedule
+                {t('Close', 'बंद करें', 'Close')}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Cancel Modal */}
+      {/* 5. Reschedule Modal */}
+      {showRescheduleModal && selectedOrder && (
+        <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
+          <div className="bg-surface rounded-card max-w-sm w-full p-5 shadow-2xl border border-borderSubtle">
+            <h3 className="text-base font-bold text-textPrimary mb-1">
+              {t('Reschedule Delivery', 'डिलीवरी तारीख बदलें', 'Reschedule Delivery')}
+            </h3>
+            <p className="text-xs text-textSecondary mb-4">
+              {selectedOrder.customer_name} • {selectedOrder.order_number}
+            </p>
+            <label className="font-semibold text-textPrimary block mb-1 text-xs">
+              {t('New Delivery Date', 'नई तारीख', 'New Delivery Date')}
+            </label>
+            <input
+              type="date"
+              value={rescheduleDate}
+              onChange={(e) => setRescheduleDate(e.target.value)}
+              className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary mb-4"
+              required
+            />
+            <div className="flex justify-end space-x-2">
+              <button
+                onClick={() => setShowRescheduleModal(false)}
+                className="px-4 py-2 min-h-[44px] rounded-control border border-borderSubtle text-xs font-medium text-textSecondary hover:bg-surfaceMuted"
+              >
+                {t('Close', 'रद्द करें', 'Close')}
+              </button>
+              <button
+                onClick={handleRescheduleSubmit}
+                className="px-4 py-2 min-h-[44px] rounded-control bg-accent text-onAccent text-xs font-semibold hover:bg-accent-pressed"
+              >
+                {t('Confirm Reschedule', 'तारीख बदलें', 'Confirm Reschedule')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 6. Cancel Modal with explicit confirmation */}
       {showCancelModal && selectedOrder && (
         <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
           <div className="bg-surface rounded-card max-w-sm w-full p-5 shadow-2xl border border-borderSubtle">
-            <h3 className="text-base font-bold text-error mb-2">Cancel Order</h3>
+            <div className="flex items-center space-x-2 text-error mb-2">
+              <AlertTriangle className="w-5 h-5 shrink-0" />
+              <h3 className="text-base font-bold">
+                {t('Cancel Order?', 'ऑर्डर रद्द करें?', 'Cancel Order?')}
+              </h3>
+            </div>
             <p className="text-xs text-textSecondary mb-3">
-              Are you sure you want to cancel order {selectedOrder.order_number}?
+              {t(
+                `Are you sure you want to cancel order ${selectedOrder.order_number} for ${selectedOrder.customer_name}?`,
+                `क्या आप ${selectedOrder.customer_name} का ऑर्डर ${selectedOrder.order_number} रद्द करना चाहते हैं?`,
+                `Kya aap order ${selectedOrder.order_number} cancel karna chahte hain?`
+              )}
             </p>
+
             <div className="space-y-3 mb-4 text-xs">
               <div>
-                <label className="font-semibold text-textPrimary block mb-1">Reason</label>
+                <label className="font-semibold text-textPrimary block mb-1">
+                  {t('Reason for Cancellation', 'रद्द करने का कारण', 'Reason')}
+                </label>
                 <input
                   type="text"
                   value={cancelReason}
                   onChange={(e) => setCancelReason(e.target.value)}
-                  className="w-full p-2 border border-controlBorder rounded-control"
+                  className="w-full p-2 border border-controlBorder rounded-control text-xs"
                 />
               </div>
               <div>
-                <label className="font-semibold text-textPrimary block mb-1">Refund Amount (₹)</label>
+                <label className="font-semibold text-textPrimary block mb-1">
+                  {t('Refund to Return to Customer (₹)', 'वापस देने वाली रकम (₹)', 'Refund Amount (₹)')}
+                </label>
                 <input
                   type="number"
+                  min="0"
+                  max={selectedOrder.advance_payment_rupees}
                   value={cancelRefund}
                   onChange={(e) => setCancelRefund(parseFloat(e.target.value) || 0)}
-                  className="w-full p-2 border border-controlBorder rounded-control"
+                  className="w-full p-2 border border-controlBorder rounded-control text-xs font-semibold"
                 />
+                <span className="text-[10px] text-textSecondary mt-0.5 block">
+                  {t('Advance paid so far:', 'मिला हुआ एडवांस:', 'Advance received:')} ₹{selectedOrder.advance_payment_rupees}
+                </span>
               </div>
             </div>
+
             <div className="flex justify-end space-x-2">
               <button
                 onClick={() => setShowCancelModal(false)}
-                className="px-4 py-2 rounded-control border border-borderSubtle text-xs"
+                className="px-4 py-2 min-h-[44px] rounded-control border border-borderSubtle text-xs font-medium text-textSecondary hover:bg-surfaceMuted"
               >
-                Dismiss
+                {t('Keep Order', 'मत रद्द करें', 'Keep Order')}
               </button>
               <button
                 onClick={handleCancelSubmit}
-                className="px-4 py-2 rounded-control bg-error text-onAccent text-xs font-semibold"
+                className="px-4 py-2 min-h-[44px] rounded-control bg-error text-onAccent text-xs font-semibold hover:opacity-90"
               >
-                Confirm Cancellation
+                {t('Confirm Cancellation', 'हाँ, रद्द करें', 'Confirm Cancellation')}
               </button>
             </div>
           </div>

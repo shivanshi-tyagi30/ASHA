@@ -193,6 +193,7 @@ class OrderResponse(BaseModel):
     total_amount_rupees: float
     advance_payment_rupees: float
     remaining_dues_rupees: float
+    paid_amount_rupees: float = 0.0
     material_expense_rupees: float
     earnings_after_material_costs_rupees: float
     labour_hours: float

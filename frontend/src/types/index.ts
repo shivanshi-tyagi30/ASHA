@@ -53,6 +53,7 @@ export interface Order {
   total_amount_rupees: number;
   advance_payment_rupees: number;
   remaining_dues_rupees: number;
+  paid_amount_rupees?: number;
   material_expense_rupees: number;
   earnings_after_material_costs_rupees: number;
   labour_hours: number;
