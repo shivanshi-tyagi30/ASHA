@@ -11,3 +11,6 @@ python-multipart>=0.0.9
 openai>=1.40.0
 
 SpeechRecognition>=3.10.0,<4
+
+python-dotenv>=1.0.0,<2
+google-auth[requests]>=2.0.0,<3

@@ -44,6 +44,13 @@ def resolve_relative_date(date_expr: str, base_time: Optional[datetime.datetime]
         base_time = get_current_kolkata_time()
 
     date_lower = date_expr.lower().strip()
+    iso_date = re.search(r'\b(\d{4}-\d{2}-\d{2})\b', date_lower)
+    if iso_date:
+        try:
+            return datetime.datetime.combine(datetime.date.fromisoformat(iso_date[1]), datetime.time(18))
+        except ValueError:
+            pass
+
     weekday_map = {
         "monday": 0, "somwar": 0,
         "tuesday": 1, "mangalwar": 1,
@@ -86,7 +93,7 @@ def check_explicit_date(transcript: str, base_time: Optional[datetime.datetime] 
         "guruwar", "shukrawar", "shaniwar", "itwar", "raviwar", "hafte",
         "din baad", "urgent", "today", "aaj", "tomorrow"
     ]
-    has_date = any(w in t_low for w in date_words)
+    has_date = any(w in t_low for w in date_words) or bool(re.search(r"\b\d{4}-\d{2}-\d{2}\b", t_low))
     target_date = resolve_relative_date(transcript, base_time)
     day_str = target_date.strftime("%A (%d %b)")
     return target_date, has_date, day_str
@@ -180,6 +187,11 @@ HINDI_NUMBER_WORDS = [
 ]
 
 COMMON_TAILORING_TOKENS = {
+    'सुबह': 'subah', 'शाम': 'shaam', 'बजे': 'baje', 'घंटे': 'ghante',
+    'याद': 'yaad', 'दिलाना': 'dilana', 'रद्द': 'radd', 'तारीख': 'date', 'बदल': 'badal',
+    'नया': 'naya', 'काम': 'kaam', 'नौ': 'nau', 'तीन': 'teen', 'चार': 'chaar',
+    'पाँच': 'paanch', 'पांच': 'paanch', 'शून्य': 'zero', 'एक': 'ek', 'दो': 'do',
+
     # Garments
     'सूट': 'suit', 'ब्लाउज': 'blouse', 'ब्लाउज़': 'blouse', 'लहंगा': 'lehenga', 'लहँगा': 'lehenga',
     'कुर्ती': 'kurti', 'सलवार': 'salwar', 'प्लाजो': 'plazo', 'प्लाज़ो': 'plazo', 'अनारकली': 'anarkali',
@@ -242,10 +254,11 @@ def normalize_multilingual_transcript(text: str) -> str:
 def extract_money_amounts(text: str) -> List[float]:
     """Extract amounts including zero/small values, excluding hours and quantities."""
     norm = normalize_multilingual_transcript(text)
+    norm = re.sub(r'\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}/\d{4}\b|\bORD[-\w]+\b', ' ', norm, flags=re.I)
     results = []
     for match in re.finditer(r"(?:₹|\bRs\.?|\bINR)?\s*(-?\d+(?:\.\d{1,2})?)\b", norm, flags=re.I):
         suffix = norm[match.end():]
-        if re.match(r"\s*(?:ghante|ghanta|hours?|suits?|pieces?|inches|inch|cm)\b", suffix, re.I):
+        if re.match(r"\s*(?:ghante|ghanta|hours?|suits?|pieces?|inches|inch|cm|am|pm|baje)\b", suffix, re.I):
             continue
         value = float(match.group(1))
         if 0 <= value <= 10000000:
@@ -564,7 +577,7 @@ class ConversationalEngine:
             return self._handle_record_payment_intent(session, transcript)
 
         # 6. Standalone Expense recording ("dhaga 50 kharcha", "machine oil 100", "bijli bill 600")
-        if any(w in transcript_lower for w in ["kharcha", "kharch", "khareeda", "dhaga", "sui", "machine servicing", "machine repair", "bijli", "electricity bill", "rent", "kiraya"]) and len(amounts) > 0 and not any(w in transcript_lower for w in ["suit", "blouse", "lehenga", "order", "delivery"]):
+        if any(w in transcript_lower for w in ["kharcha", "kharch", "khareeda", "dhaga", "sui", "machine servicing", "machine repair", "bijli", "electricity bill", "rent", "kiraya"]) and not any(w in transcript_lower for w in ["suit", "blouse", "lehenga", "order", "delivery"]):
             return self._handle_record_expense_intent(session, transcript)
 
         # 7. Personalised Vocabulary check ("Neha wala gala rakhna")
@@ -804,6 +817,10 @@ class ConversationalEngine:
                 speech_text="Kul agreed rakam kitni hai? Ek rakam batayein.",
                 detected_intent="clarify_amount", state="awaiting_clarification")
 
+        for vocabulary in self.db.query(PersonalisedVocabulary).all():
+            if vocabulary.term.lower() in transcript.lower():
+                specs += f", {vocabulary.definition_description}"
+
         historical_meas = {}
         if customer and customer.measurements:
             m = customer.measurements
@@ -827,6 +844,9 @@ class ConversationalEngine:
                 if "full sleeves" in specs.lower():
                     previous_specs = re.sub(r"half sleeves", "full sleeves", previous_specs, flags=re.I)
                 specs = previous_specs + (f", {specs}" if specs and specs not in previous_specs else "")
+
+        historical_meas = {key: value for key, value in historical_meas.items()
+            if value is not None and not (isinstance(value, (int, float)) and value <= 0)}
 
         target_delivery, has_date, day_str = check_explicit_date(transcript)
         cust_display_name = customer.name if customer else (customer_name_override or "Customer")
@@ -858,6 +878,7 @@ class ConversationalEngine:
             "remaining_dues_rupees": outstanding or 0,
             "delivery_date": target_delivery.isoformat(),
             "delivery_day_display": day_str,
+            "delivery_is_estimate": not has_date,
             "material_expense_rupees": 0.0,
             "labour_hours": labour_h,
             "measurements": historical_meas,
@@ -1143,7 +1164,9 @@ class ConversationalEngine:
 
     def _check_vocabulary_or_prompt(self, transcript: str, session: ConversationSession) -> Optional[VoiceTurnResponse]:
         match = re.search(r"([A-Za-z]+)\s+wala\s+gala", transcript, flags=re.IGNORECASE)
-        term = match.group(0).strip().lower() if match else "neha wala gala"
+        if not match:
+            return None
+        term = match.group(0).strip().lower()
 
         existing = self.db.query(PersonalisedVocabulary).filter(PersonalisedVocabulary.term.ilike(term)).first()
         if existing:
@@ -1196,6 +1219,7 @@ class ConversationalEngine:
                 display_text=disp,
                 speech_text=speech,
                 detected_intent="retrieve_inactive_customers",
+                structured_preview={"kind": "inactive", "count": ret.inactive_customers_count, "names": names},
 
                 state="ready",
             )
@@ -1225,6 +1249,7 @@ class ConversationalEngine:
                 display_text=disp,
                 speech_text=speech,
                 detected_intent="retrieve_deliveries",
+                structured_preview={"kind": "deliveries", "count": len(orders), "day": day_start.strftime("%d/%m/%Y"), "names": names},
 
                 state="ready",
             )
@@ -1250,6 +1275,7 @@ class ConversationalEngine:
                 display_text=disp,
                 speech_text=speech,
                 detected_intent="retrieve_total_dues",
+                structured_preview={"kind": "dues", "amount": total_dues},
 
                 state="ready",
             )
@@ -1269,13 +1295,16 @@ class ConversationalEngine:
                 display_text=disp,
                 speech_text=speech,
                 detected_intent="retrieve_customer_dues",
+                structured_preview={"kind": "dues", "amount": cust_dues, "name": cust.name},
 
                 state="ready",
             )
 
         # 4. Earnings inquiry
         if "pichle" in t_low or "kamaya" in t_low or "mahine" in t_low:
-            completed_orders = self.db.query(Order).filter(Order.status.in_(["completed", "delivered"])).all()
+            month_end = get_current_kolkata_time().replace(day=1, hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+            month_start = (month_end - datetime.timedelta(days=1)).replace(day=1)
+            completed_orders = self.db.query(Order).filter(Order.status.in_(["completed", "delivered"]), Order.delivery_date >= month_start, Order.delivery_date < month_end).all()
             rev = sum(paise_to_rupees(o.total_amount_paise) for o in completed_orders)
             mat = sum(paise_to_rupees(o.material_expense_paise) for o in completed_orders)
             earnings = round(rev - mat, 2)
@@ -1293,12 +1322,14 @@ class ConversationalEngine:
                 display_text=disp,
                 speech_text=speech,
                 detected_intent="retrieve_earnings",
+                structured_preview={"kind": "earnings", "earnings": earnings},
 
                 state="ready",
             )
 
         # 5. Profitability inquiry
         profitability = calculate_category_profitability(self.db)
+        top_cat = None
         if profitability:
             top_cat = max(profitability, key=lambda x: x.earnings_per_hour_rupees)
             disp = (
@@ -1318,6 +1349,7 @@ class ConversationalEngine:
             display_text=disp,
             speech_text=speech,
             detected_intent="retrieve_profitability",
+            structured_preview={"kind": "profitability", "category": top_cat.category if top_cat else None, "rate": top_cat.earnings_per_hour_rupees if top_cat else 0},
 
             state="ready",
         )
@@ -1338,6 +1370,10 @@ class ConversationalEngine:
 
         target_date = resolve_relative_date(transcript)
         result = check_workload_capacity(self.db, target_date=target_date, garment_type=garment, quantity=qty)
+
+        if not result.sufficient_data:
+            return VoiceTurnResponse(session_id=session.id, detected_intent="capacity_missing_data",
+                display_text=result.explanation, speech_text=result.explanation, state="ready", structured_preview=result.model_dump(mode="json"))
 
         disp = (
             f"**Workload & Capacity Analysis ({qty} {garment}s by {target_date.strftime('%A, %d %b')})**\n\n"
@@ -1360,6 +1396,7 @@ class ConversationalEngine:
             display_text=disp,
             speech_text=speech,
             detected_intent="check_capacity",
+            structured_preview=result.model_dump(mode="json"),
 
             state="ready",
         )
@@ -1602,7 +1639,7 @@ class ConversationalEngine:
                         reminder_type="delivery",
                         title=f"{payload.get('customer_name')} - {payload.get('garment_type')} Delivery",
                         message=f"Order {order_num} scheduled for delivery on {deliv_dt.strftime('%d %b')}. Baaki dues: ₹{paise_to_rupees(rem_paise)}.",
-                        due_date=deliv_dt,
+                        due_date=max(get_current_kolkata_time().replace(tzinfo=None), (deliv_dt - datetime.timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)),
                         status="pending",
                     )
                 )
@@ -1739,6 +1776,7 @@ class ConversationalEngine:
                     display_text=disp,
                     speech_text=speech,
                     detected_intent="record_payment_success",
+                    structured_preview={"payment_amount_rupees": paise_to_rupees(pay_paise), "remaining_dues_rupees": rem},
 
                     state="success",
                 )

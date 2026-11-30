@@ -1,3 +1,5 @@
+import { getSpeechRate } from './preferences';
+import { API_BASE } from './api';
 // Speech synthesis & browser speech recognition + audio recording fallback service
 
 export interface RecognizerCallbacks {
@@ -133,117 +135,118 @@ export class BrowserAudioRecorder {
   }
 }
 
+let playbackGeneration = 0;
+let cloudRequest: AbortController | null = null;
+let audio: HTMLAudioElement | null = null;
+let audioUrl: string | null = null;
+let cloudConfigured: boolean | undefined;
+let cloudRetryAfter = 0;
+
+function stopPlayback() {
+  playbackGeneration++;
+  cloudRequest?.abort();
+  cloudRequest = null;
+  audio?.pause();
+  audio = null;
+  if (audioUrl) URL.revokeObjectURL(audioUrl);
+  audioUrl = null;
+  window.speechSynthesis?.cancel();
+}
+
 export const speechService = {
-  // Check if browser SpeechRecognition is supported
-  isSpeechRecognitionSupported: (): boolean => {
-    return 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window;
-  },
-
-  // Create speech recognition instance
-  createRecognizer: (
-    callbacks: RecognizerCallbacks,
-    lang: string = 'en-IN'
-  ) => {
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      return null;
-    }
-
+  isSpeechRecognitionSupported: () => 'SpeechRecognition' in window || 'webkitSpeechRecognition' in window,
+  createRecognizer: (callbacks: RecognizerCallbacks, lang = 'en-IN') => {
+    const Recognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!Recognition) return null;
     try {
-      const recognition = new SpeechRecognition();
-      recognition.continuous = false; // Automatically triggers onend when user pauses speaking
+      const recognition = new Recognition();
+      recognition.continuous = false;
       recognition.interimResults = true;
-      recognition.lang = lang; // 'en-IN' (Hinglish/English) or 'hi-IN' (Hindi)
+      recognition.lang = lang;
       recognition.maxAlternatives = 1;
-
-      let finalAccumulated = '';
-      let lastReported = '';
-
+      let finalText = '';
+      let failed = false;
       recognition.onresult = (event: any) => {
+        finalText = '';
         let interim = '';
-        finalAccumulated = '';
-
         for (let i = 0; i < event.results.length; i++) {
-          const res = event.results[i];
-          const text = res[0]?.transcript || '';
-          if (res.isFinal) {
-            finalAccumulated += text + ' ';
-          } else {
-            interim += text;
-          }
+          const text = event.results[i][0]?.transcript || '';
+          if (event.results[i].isFinal) finalText += text + ' ';
+          else interim += text;
         }
-
-        const currentFull = (finalAccumulated + interim).trim();
-        if (currentFull) {
-          lastReported = currentFull;
-          callbacks.onInterim(currentFull);
-        }
+        callbacks.onInterim((finalText + interim).trim());
       };
-
       recognition.onerror = (event: any) => {
-        console.warn('SpeechRecognition error event:', event.error);
-        if (event.error === 'not-allowed') {
-          callbacks.onError('Microphone access block ho gaya hai. Browser address bar mein mic icon par click karke Allow karein.');
-        } else if (event.error === 'no-speech') {
-          // Expected when silent; do not abort
-        } else if (event.error === 'audio-capture') {
-          callbacks.onError('Microphone nahi mila. Device check karein.');
-        } else {
-          callbacks.onError(`Speech notice: ${event.error}`);
-        }
+        failed = true;
+        if (event.error === 'aborted') return;
+        const messages: Record<string, string> = {
+          'not-allowed': 'Mic ki ijazat nahi mili. Browser mein microphone Allow karein, ya type karein.',
+          'audio-capture': 'Mic nahi mila. Phone ka mic check karein, ya type karein.',
+          'no-speech': 'Awaaz nahi sunai di. Mic dabakar phir boliye.',
+          'network': 'Awaaz samajhne ke liye internet chahiye. Phir koshish karein, ya type karein.',
+        };
+        callbacks.onError(messages[event.error] || 'Awaaz saaf nahi aayi. Phir boliye, ya type karein.');
       };
-
       recognition.onend = () => {
-        const finalText = (finalAccumulated || lastReported).trim();
-        if (finalText) {
-          callbacks.onFinal(finalText);
-        }
+        // Only final recognition can trigger the optional hands-free submission.
+        if (finalText.trim() && !failed) callbacks.onFinal(finalText.trim());
         callbacks.onEnd();
       };
-
       return recognition;
-    } catch (err: any) {
-      callbacks.onError(`Speech recognition error: ${err.message}`);
+    } catch {
+      callbacks.onError('Mic nahi khul paya. Phir koshish karein, ya type karein.');
       return null;
     }
   },
-
-  // Spoken audio feedback using Web Speech API synthesis
-  speak: (text: string, rate: number = 1.0, onEndCallback?: () => void, language: string = 'en-IN') => {
-    if (!('speechSynthesis' in window)) { onEndCallback?.(); return; }
-
-    window.speechSynthesis.cancel(); // Stop any currently playing audio
-
-    const cleanText = text
-      .replace(/[#*`_~]/g, '')
-      .replace(/₹/g, 'rupaye ')
-      .replace(/\s+/g, ' ')
-      .trim();
-
-    const utterance = new SpeechSynthesisUtterance(cleanText);
-    utterance.rate = rate || 1.0;
-    utterance.pitch = 1.0;
-    utterance.lang = language;
-
-    const voices = window.speechSynthesis.getVoices();
-    const preferredVoice = voices.find((v) =>
-      v.lang === language
-    );
-    if (preferredVoice) {
-      utterance.voice = preferredVoice;
-    }
-
-    if (onEndCallback) {
-      utterance.onend = () => onEndCallback();
-      utterance.onerror = () => onEndCallback();
-    }
-
-    window.speechSynthesis.speak(utterance);
+  speak: (text: string, rate = 1, onEnd?: () => void, language = 'Hinglish') => {
+    stopPlayback();
+    const generation = playbackGeneration;
+    let ended = false;
+    const done = () => { if (!ended && generation === playbackGeneration) { ended = true; onEnd?.(); } };
+    const locale = language === 'English' || language === 'en-IN' ? 'en-IN' : 'hi-IN';
+    if (rate === 1) rate = getSpeechRate();
+    const cleanText = text.replace(/[#*`_~]/g, '').replace(/₹/g, locale === 'hi-IN' ? ' रुपये ' : ' rupees ').trim();
+    const browserSpeak = () => {
+      if (generation !== playbackGeneration) return;
+      if (!('speechSynthesis' in window)) { done(); return; }
+      const utterance = new SpeechSynthesisUtterance(cleanText);
+      utterance.lang = locale;
+      utterance.rate = Math.max(0.5, Math.min(1.5, rate));
+      const voice = window.speechSynthesis.getVoices().find(voice => voice.lang === locale);
+      if (voice) utterance.voice = voice;
+      utterance.onend = done;
+      utterance.onerror = done;
+      window.speechSynthesis.speak(utterance);
+    };
+    void (async () => {
+      cloudRequest = new AbortController();
+      const controller = cloudRequest;
+      const signal = controller.signal;
+      const timeout = window.setTimeout(() => controller.abort(), 6000);
+      try {
+        if (cloudConfigured === undefined) {
+          const response = await fetch(`${API_BASE}/voice/capabilities`, { signal });
+          cloudConfigured = response.ok && (await response.json()).cloud_speech_configured;
+        }
+        if (!cloudConfigured || Date.now() < cloudRetryAfter) { browserSpeak(); return; }
+        const response = await fetch(`${API_BASE}/voice/speak`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+          body: JSON.stringify({ text: cleanText.slice(0, 1800), language: locale === 'en-IN' ? 'English' : 'Hindi', rate }),
+        });
+        if (!response.ok) { cloudRetryAfter = Date.now() + 60000; throw new Error('Use browser speech'); }
+        const blob = await response.blob();
+        if (generation !== playbackGeneration) return;
+        audioUrl = URL.createObjectURL(blob);
+        audio = new Audio(audioUrl);
+        audio.onended = () => { if (audioUrl) URL.revokeObjectURL(audioUrl); audioUrl = null; done(); };
+        audio.onerror = () => browserSpeak();
+        await audio.play();
+      } catch {
+        browserSpeak();
+      } finally {
+        window.clearTimeout(timeout);
+      }
+    })();
   },
-
-  stopSpeaking: () => {
-    if ('speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-  },
+  stopSpeaking: stopPlayback,
 };

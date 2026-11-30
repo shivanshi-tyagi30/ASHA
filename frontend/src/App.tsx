@@ -9,6 +9,7 @@ import { AnalyticsPage } from './pages/AnalyticsPage';
 import { RemindersPage } from './pages/RemindersPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { api } from './services/api';
+import { hasLanguagePreference, setLanguage, setSpeechRate, Language } from './services/preferences';
 
 const validTabs = ['dashboard', 'voice', 'orders', 'customers', 'finance', 'analytics', 'reminders', 'settings'];
 const readTab = () => {
@@ -25,17 +26,34 @@ export const App: React.FC = () => {
     // Quick polling or initial fetch for navigation badges
     const fetchBadges = async () => {
       try {
-        const stats = await api.getDashboard();
+        const [stats, reminders] = await Promise.all([api.getDashboard(), api.getReminders()]);
         setActiveOrdersCount(stats.active_orders_count);
-        setPendingRemindersCount(stats.today_deliveries_count + stats.overdue_orders_count);
+        setPendingRemindersCount(reminders.filter(reminder => reminder.status === 'pending' && new Date(reminder.due_date + (/Z$|[+-]\d\d:\d\d$/.test(reminder.due_date) ? '' : '+05:30')).getTime() <= Date.now()).length);
       } catch (e) {
         // quiet error
       }
     };
     fetchBadges();
+    const timer = window.setInterval(fetchBadges, 60000);
+    return () => window.clearInterval(timer);
+  }, [currentTab]);
+
+  useEffect(() => {
+    let active = true;
+    void api.getProfile().then(profile => {
+      if (!active) return;
+      if (!hasLanguagePreference() && ['Hindi', 'English', 'Hinglish'].includes(profile.preferred_language)) setLanguage(profile.preferred_language as Language);
+      setSpeechRate(profile.voice_playback_speed);
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (currentTab !== 'voice') window.scrollTo({ top: 0, behavior: 'instant' });
   }, [currentTab]);
 
   const navigate = (tab: string) => {
+    if (tab === 'voice' && currentTab === 'voice') window.dispatchEvent(new Event('asha-focus-voice'));
     window.location.hash = tab;
     setCurrentTab(tab);
   };

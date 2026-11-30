@@ -1,6 +1,6 @@
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, model_validator, field_validator
 from decimal import Decimal, ROUND_HALF_UP
 
 
@@ -26,17 +26,24 @@ class FinancialDraft(BaseModel):
 
 # ---------------- CUSTOMER SCHEMAS ----------------
 class CustomerMeasurementBase(BaseModel):
-    bust: Optional[float] = None
-    waist: Optional[float] = None
-    hips: Optional[float] = None
-    length: Optional[float] = None
-    shoulder: Optional[float] = None
-    sleeves: Optional[float] = None
-    neck_front: Optional[float] = None
-    neck_back: Optional[float] = None
-    armhole: Optional[float] = None
-    inseam: Optional[float] = None
+    bust: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    waist: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    hips: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    length: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    shoulder: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    sleeves: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    neck_front: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    neck_back: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    armhole: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
+    inseam: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     custom_json: Optional[str] = None
+
+    @field_validator('bust', 'waist', 'hips', 'length', 'shoulder', 'sleeves', 'neck_front', 'neck_back', 'armhole', 'inseam', mode='before')
+    @classmethod
+    def unknown_measurement(cls, value):
+        # Legacy forms saved zero for missing measurements. Keep old databases
+        # readable, while never displaying those zeros as real body measurements.
+        return None if value in (0, '0', '0.0', '') else value
 
 
 class CustomerMeasurementResponse(CustomerMeasurementBase):
@@ -350,6 +357,8 @@ class WorkloadCapacityCheckRequest(BaseModel):
 
 
 class WorkloadCapacityCheckResponse(BaseModel):
+    sufficient_data: bool = True
+    assumptions: List[str] = Field(default_factory=list)
     can_fulfill: bool
     target_date: datetime
     available_hours_until_target: float
@@ -383,12 +392,13 @@ class PricingRecommendationResponse(BaseModel):
 
 class WhatIfSimulationRequest(BaseModel):
     garment_type: str = "Suit"
-    current_price_rupees: float
-    new_price_rupees: float
-    historical_monthly_volume: Optional[int] = None
+    current_price_rupees: float = Field(gt=0, allow_inf_nan=False)
+    new_price_rupees: float = Field(ge=0, allow_inf_nan=False)
+    historical_monthly_volume: Optional[int] = Field(default=None, ge=0)
 
 
 class WhatIfSimulationResponse(BaseModel):
+    sufficient_data: bool = True
     garment_type: str
     current_price_rupees: float
     new_price_rupees: float
@@ -427,6 +437,7 @@ class DailyBriefingResponse(BaseModel):
 
 
 class DashboardStatsResponse(BaseModel):
+    business_name: str = "Asha"
     today_deliveries_count: int
     active_orders_count: int
     overdue_orders_count: int
@@ -449,14 +460,15 @@ class DashboardStatsResponse(BaseModel):
 class VoiceTurnRequest(BaseModel):
     request_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
     session_id: Optional[str] = None
-    user_transcript: str
-    preferred_language: Optional[str] = "Hinglish"
+    user_transcript: str = Field(min_length=1, max_length=4000)
+    preferred_language: Optional[str] = None
 
 
 class VoiceTurnResponse(BaseModel):
     session_id: str
     display_text: str
     speech_text: str
+    language: str = "Hinglish"
     detected_intent: str
     confidence: Optional[float] = None
     state: str  # ready, listening, processing, speaking, awaiting_confirmation, awaiting_clarification, success, error
@@ -468,5 +480,6 @@ class VoiceTurnResponse(BaseModel):
 class VoiceConfirmRequest(BaseModel):
     request_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
     session_id: str
+    preferred_language: Optional[str] = None
     confirmed: bool  # True for "Haan", False for "Mat save karo"
     overrides: Optional[Dict[str, Any]] = None  # for field edits

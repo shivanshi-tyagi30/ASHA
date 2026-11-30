@@ -66,6 +66,12 @@ from schemas import (
     VoiceConfirmRequest,
 )
 from conversational_engine import ConversationalEngine
+from voice_assistant import VoiceAssistant
+from voice_presenter import present
+from models import ConversationSession
+from voice_providers import synthesize, capabilities, SpeechUnavailable
+from pydantic import BaseModel, Field
+from typing import Literal
 from analytics_engine import (
     calculate_category_profitability,
     get_underpricing_alerts,
@@ -129,7 +135,11 @@ def _execute_voice_request(req, operation, db, execute):
     if req.request_id:
         receipt = db.get(VoiceRequestReceipt, req.request_id)
         if receipt:
-            if receipt.fingerprint != fingerprint:
+            # Confirmation language was added after the first local release.
+            # Accept its old signature so an unfinished pre-upgrade retry still
+            # replays the saved result instead of inviting a duplicate payment.
+            legacy = hashlib.sha256((operation + req.model_dump_json(exclude={'preferred_language'})).encode()).hexdigest() if operation == 'confirm' else fingerprint
+            if receipt.fingerprint not in (fingerprint, legacy):
                 raise HTTPException(409, "Request ID already used for a different action")
             return VoiceTurnResponse.model_validate_json(receipt.response_json)
     response = execute()
@@ -142,30 +152,47 @@ def _execute_voice_request(req, operation, db, execute):
 
 @app.post("/api/voice/turn", response_model=VoiceTurnResponse)
 def handle_voice_turn(req: VoiceTurnRequest, db: Session = Depends(get_db)):
-    engine_inst = ConversationalEngine(db)
-    return replay_voice_request(req, "turn", db, lambda: engine_inst.process_turn(
-        raw_transcript=req.user_transcript, session_id=req.session_id,
-        language=req.preferred_language or "Hinglish",
+    assistant = VoiceAssistant(db)
+    return replay_voice_request(req, "turn", db, lambda: assistant.turn(
+        req.user_transcript, req.session_id, req.preferred_language,
     ))
 
 
 @app.post("/api/voice/confirm", response_model=VoiceTurnResponse)
 def handle_voice_confirm(req: VoiceConfirmRequest, db: Session = Depends(get_db)):
-    def execute():
-        engine_inst = ConversationalEngine(db)
-        if not req.confirmed:
-            session = engine_inst.get_or_create_session(req.session_id)
-            session.pending_intent = None
-            session.extracted_fields_json = "{}"
-            session.confirmation_status = "cancelled"
-            db.commit()
-            return VoiceTurnResponse(
-                session_id=req.session_id, display_text="Action cancel kar diya gaya hai.",
-                speech_text="Action cancel kar diya gaya hai.", detected_intent="cancel",
-                state="ready",
-            )
-        return engine_inst.confirm_and_execute(req.session_id, overrides=req.overrides)
-    return replay_voice_request(req, "confirm", db, execute)
+    assistant = VoiceAssistant(db)
+    return replay_voice_request(req, "confirm", db, lambda: assistant.confirm(
+        req.session_id, req.confirmed, req.overrides, req.preferred_language,
+    ))
+
+
+class SpeechRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1800)
+    language: Literal['English', 'Hindi', 'Hinglish'] = 'Hinglish'
+    rate: float = Field(default=1.0, ge=0.5, le=1.5)
+
+
+@app.get('/api/voice/capabilities')
+def voice_capabilities():
+    return capabilities()
+
+
+@app.get('/api/voice/briefing', response_model=VoiceTurnResponse)
+def spoken_briefing(language: str = 'Hinglish', db: Session = Depends(get_db)):
+    briefing = get_daily_briefing(db)
+    response = VoiceTurnResponse(session_id='briefing', detected_intent='daily_briefing', display_text='', speech_text='',
+        state='ready', structured_preview={'kind': 'briefing', 'deliveries': briefing.urgent_deliveries_count,
+            'overdue': briefing.overdue_deliveries_count, 'dues': briefing.pending_payments_total_rupees})
+    return present(response, language)
+
+
+@app.post('/api/voice/speak')
+def voice_speak(req: SpeechRequest):
+    try:
+        return Response(content=synthesize(req.text, req.language, req.rate), media_type='audio/mpeg',
+            headers={'Cache-Control': 'no-store'})
+    except SpeechUnavailable:
+        raise HTTPException(503, 'Cloud speech is unavailable. Browser speech can be used.')
 
 
 @app.post("/api/voice/transcribe")
@@ -418,15 +445,25 @@ def reschedule_order(order_id: int, new_delivery_date: datetime.datetime = Query
 def cancel_order(
     order_id: int,
     reason: str = Query("Customer request"),
-    refund_amount_rupees: float = Query(0.0),
+    refund_amount_rupees: float = Query(0.0, ge=0, allow_inf_nan=False),
     db: Session = Depends(get_db),
 ):
     o = db.query(Order).filter(Order.id == order_id).first()
     if not o:
         raise HTTPException(status_code=404, detail="Order not found")
+    returned = rupees_to_paise(refund_amount_rupees)
+    if returned > sum(payment.amount_paise for payment in o.payments):
+        raise HTTPException(422, "Returned money cannot exceed the recorded payments")
+    if o.status == 'cancelled':
+        if returned != (o.refund_amount_paise or 0):
+            raise HTTPException(409, "This order is already cancelled; its return record has not been changed")
+        return _format_order_response(o)
     o.status = "cancelled"
     o.cancellation_reason = reason
-    o.refund_amount_paise = rupees_to_paise(refund_amount_rupees)
+    o.refund_amount_paise = returned
+    o.remaining_dues_paise = 0
+    for reminder in db.query(Reminder).filter(Reminder.order_id == o.id, Reminder.status == 'pending'):
+        reminder.status = 'dismissed'
     db.commit()
     db.refresh(o)
     return _format_order_response(o)
@@ -546,9 +583,12 @@ def get_finance_summary(db: Session = Depends(get_db)):
     overdue_orders = [o for o in unpaid_orders if o.delivery_date < now]
     overdue_dues = sum(paise_to_rupees(o.remaining_dues_paise) for o in overdue_orders)
 
-    material_expenses = sum(paise_to_rupees(o.material_expense_paise) for o in orders)
+    # Cancelling work does not undo money already spent on its materials.
+    all_orders = db.query(Order).all()
+    material_expenses = sum(paise_to_rupees(o.material_expense_paise) for o in all_orders)
+    cash_returned = sum(paise_to_rupees(o.refund_amount_paise or 0) for o in all_orders)
 
-    general_expenses = db.query(Expense).filter(Expense.order_id == None).all()
+    general_expenses = db.query(Expense).filter(or_(Expense.order_id == None, Expense.category != 'Material')).all()
     other_expenses = sum(paise_to_rupees(e.amount_paise) for e in general_expenses)
 
     total_recorded_costs = material_expenses + other_expenses
@@ -565,6 +605,8 @@ def get_finance_summary(db: Session = Depends(get_db)):
         "agreed_order_value_rupees": round(agreed_value, 2),
         "completed_revenue_rupees": round(completed_rev, 2),
         "actual_cash_received_rupees": round(cash_received, 2),
+        "cash_returned_rupees": round(cash_returned, 2),
+        "cash_after_returns_rupees": round(cash_received - cash_returned, 2),
         "outstanding_payments_rupees": round(outstanding_dues, 2),
         "overdue_payments_rupees": round(overdue_dues, 2),
         "material_expenses_rupees": round(material_expenses, 2),

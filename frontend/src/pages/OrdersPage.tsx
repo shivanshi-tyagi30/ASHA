@@ -17,9 +17,13 @@ import {
   ArrowUpDown,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { useLanguage, words } from '../services/preferences';
+import { useDialog } from '../components/useDialog';
 import { Order, Customer } from '../types';
 
 export const OrdersPage: React.FC = () => {
+  const [language] = useLanguage();
+  const t = (en: string, hi: string, hinglish: string) => words(language, en, hi, hinglish);
   const [orders, setOrders] = useState<Order[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
@@ -49,6 +53,8 @@ export const OrdersPage: React.FC = () => {
   const [rescheduleDate, setRescheduleDate] = useState('');
   const [cancelReason, setCancelReason] = useState('Customer request');
   const [cancelRefund, setCancelRefund] = useState(0);
+
+  useDialog(showCreateModal || showRescheduleModal || showCancelModal, () => { setShowCreateModal(false); setShowRescheduleModal(false); setShowCancelModal(false); });
 
   useEffect(() => {
     loadData();
@@ -153,9 +159,9 @@ export const OrdersPage: React.FC = () => {
       {/* Top Controls Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-textPrimary tracking-tight">Order Lifecycle &amp; Management</h1>
+          <h1 className="text-2xl font-bold text-textPrimary tracking-tight">{t('Your orders', 'आपके काम', 'Aapke kaam')}</h1>
           <p className="text-sm text-textSecondary">
-            Track measurements, delivery schedules, dues, and garment progress
+            {t('See what is ready, what is due and what money is still to collect.', 'तैयार काम, डिलीवरी और बाकी पैसे देखिए।', 'Taiyar kaam, delivery aur baaki paise dekhiye.')}
           </p>
         </div>
 
@@ -164,7 +170,7 @@ export const OrdersPage: React.FC = () => {
           className="flex items-center space-x-2 bg-accent hover:bg-accent-pressed text-onAccent px-5 py-3 rounded-control text-sm font-semibold shadow-subtle transition-colors active:scale-[0.98]"
         >
           <Plus className="w-4 h-4" />
-          <span>New Order</span>
+          <span>{t('New order', 'नया काम', 'Naya kaam')}</span>
         </button>
       </div>
 
@@ -381,7 +387,7 @@ export const OrdersPage: React.FC = () => {
 
       {/* Create / Repeat Order Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
           <div className="bg-surface rounded-sheet max-w-xl w-full p-6 shadow-2xl border border-borderSubtle max-h-[90vh] overflow-y-auto">
             <h2 className="text-xl font-bold text-textPrimary mb-4">Book Tailoring Order</h2>
             <form onSubmit={handleCreateOrder} className="space-y-4 text-xs">
@@ -483,7 +489,7 @@ export const OrdersPage: React.FC = () => {
                   type="submit"
                   className="px-6 py-2.5 rounded-control bg-accent text-onAccent font-semibold shadow-subtle hover:bg-accent-pressed"
                 >
-                  Save Order
+                  {t('Save order', 'काम सेव करें', 'Kaam save karein')}
                 </button>
               </div>
             </form>
@@ -493,7 +499,7 @@ export const OrdersPage: React.FC = () => {
 
       {/* Reschedule Modal */}
       {showRescheduleModal && selectedOrder && (
-        <div className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
           <div className="bg-surface rounded-card max-w-sm w-full p-5 shadow-2xl border border-borderSubtle">
             <h3 className="text-base font-bold text-textPrimary mb-2">Reschedule Delivery</h3>
             <p className="text-xs text-textSecondary mb-4">
@@ -525,7 +531,7 @@ export const OrdersPage: React.FC = () => {
 
       {/* Cancel Modal */}
       {showCancelModal && selectedOrder && (
-        <div className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
           <div className="bg-surface rounded-card max-w-sm w-full p-5 shadow-2xl border border-borderSubtle">
             <h3 className="text-base font-bold text-error mb-2">Cancel Order</h3>
             <p className="text-xs text-textSecondary mb-3">

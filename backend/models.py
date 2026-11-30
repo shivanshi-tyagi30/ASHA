@@ -281,3 +281,11 @@ class VoiceRequestReceipt(Base):
     request_id = Column(String(64), primary_key=True)
     fingerprint = Column(String(64), nullable=False)
     response_json = Column(Text, nullable=False)
+
+
+class VoiceMemory(Base):
+    """Conversational presentation memory, separate from business mutations."""
+    __tablename__ = "voice_memory"
+    session_id = Column(String(64), primary_key=True)
+    language = Column(String(20), default="Hinglish", nullable=False)
+    last_response_json = Column(Text, nullable=True)

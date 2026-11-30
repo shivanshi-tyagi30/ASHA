@@ -145,22 +145,39 @@ def check_workload_capacity(
     quantity: int = 1,
 ) -> WorkloadCapacityCheckResponse:
     profile = get_business_profile(db)
-    daily_hours = profile.daily_availability_hours or 8.0
+    daily_hours = profile.daily_availability_hours or 0
+    working_days = profile.working_days_per_week or 0
     now = get_current_kolkata_time().replace(tzinfo=None)
-
+    if target_date and target_date.tzinfo:
+        target_date = target_date.astimezone(KOLKATA_TZ).replace(tzinfo=None)
     if not target_date:
-        # Default to upcoming Saturday
-        days_ahead = (5 - now.weekday()) % 7
-        if days_ahead == 0:
-            days_ahead = 7
-        target_date = (now + datetime.timedelta(days=days_ahead)).replace(
-            hour=18, minute=0, second=0, microsecond=0
-        )
-
-    # Calculate remaining working days and hours until target_date
-    delta = target_date - now
-    remaining_days = max(1.0, round(delta.total_seconds() / 86400.0, 1))
-    available_hours = round(remaining_days * daily_hours, 1)
+        days_ahead = (5 - now.weekday()) % 7 or 7
+        target_date = (now + datetime.timedelta(days=days_ahead)).replace(hour=18, minute=0, second=0, microsecond=0)
+    assumptions = [
+        f'Assumes the first {working_days} weekdays are working days, starting Monday; holidays are not included.',
+        'Today and the deadline day are prorated by the part of the calendar day remaining.',
+        'All open orders are counted before accepting more work. These are estimates, not guaranteed delivery times.',
+    ]
+    def insufficient(message):
+        return WorkloadCapacityCheckResponse(can_fulfill=False, sufficient_data=False, assumptions=assumptions,
+            target_date=target_date, available_hours_until_target=0, committed_pending_hours=0,
+            new_order_estimated_hours=0, remaining_hours_surplus_or_deficit=0, explanation=message)
+    if quantity <= 0 or not 0 < daily_hours <= 24 or not 1 <= working_days <= 7:
+        return insufficient('Please set your daily working hours and working days first. I cannot estimate safely yet.')
+    if target_date <= now:
+        return insufficient('That deadline has passed. Please choose a future date.')
+    if (target_date - now).days > 366:
+        return insufficient('Please choose a deadline within the next year.')
+    available_hours = 0.0
+    cursor = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    while cursor.date() <= target_date.date():
+        end = min(cursor + datetime.timedelta(days=1), target_date)
+        start = max(cursor, now)
+        if cursor.weekday() < working_days:
+            fraction = max(0, (end - start).total_seconds()) / 86400
+            available_hours += daily_hours * fraction
+        cursor += datetime.timedelta(days=1)
+    available_hours = round(available_hours, 1)
 
     # Calculate committed hours from active orders
     active_orders = (
@@ -170,7 +187,14 @@ def check_workload_capacity(
     )
     committed_hours = 0.0
     for order in active_orders:
-        est_hours = order.labour_hours if order.labour_hours > 0 else 3.5
+        if order.labour_hours and order.labour_hours > 0:
+            est_hours = order.labour_hours
+        else:
+            comparable = db.query(Order).filter(Order.garment_type == order.garment_type,
+                Order.status.in_(["completed", "delivered"]), Order.labour_hours > 0).all()
+            if not comparable:
+                return insufficient(f'I need recorded working hours for {order.garment_type} before estimating the pending workload.')
+            est_hours = sum(o.labour_hours for o in comparable) / len(comparable)
         progress_factor = 1.0 - (order.work_progress_pct / 100.0)
         committed_hours += est_hours * progress_factor
     committed_hours = round(committed_hours, 1)
@@ -178,13 +202,13 @@ def check_workload_capacity(
     # Calculate historical average hours for requested garment type
     past_orders = (
         db.query(Order)
-        .filter(Order.garment_type.ilike(f"%{garment_type}%"), Order.labour_hours > 0)
+        .filter(Order.garment_type.ilike(f"%{garment_type}%"), Order.labour_hours > 0, Order.status.in_(["completed", "delivered"]))
         .all()
     )
     if past_orders:
         avg_garment_hours = sum(o.labour_hours for o in past_orders) / len(past_orders)
     else:
-        avg_garment_hours = 3.5  # standard estimate for tailor suit
+        return insufficient(f'I need at least one completed {garment_type} order with recorded hours. I will not guess the time.')
 
     new_order_hours = round(avg_garment_hours * quantity, 1)
     total_needed = committed_hours + new_order_hours
@@ -202,8 +226,12 @@ def check_workload_capacity(
         )
     else:
         shortfall = abs(surplus_or_deficit)
-        extra_days_needed = int(round((shortfall / daily_hours) + 0.5))
-        alt_date = target_date + datetime.timedelta(days=max(1, extra_days_needed))
+        alt_date = target_date
+        remaining = shortfall
+        while remaining > 0:
+            alt_date += datetime.timedelta(days=1)
+            if alt_date.weekday() < working_days:
+                remaining -= daily_hours
         warning = (
             f"Overbooking risk: Is deadline tak {shortfall} ghanton ki kami hai. "
             f"Total {total_needed} ghante lagenge jabki sirf {available_hours} ghante bache hain."
@@ -216,6 +244,8 @@ def check_workload_capacity(
 
     return WorkloadCapacityCheckResponse(
         can_fulfill=can_fulfill,
+        sufficient_data=True,
+        assumptions=assumptions,
         target_date=target_date,
         available_hours_until_target=available_hours,
         committed_pending_hours=committed_hours,
@@ -304,7 +334,7 @@ def simulate_what_if_pricing(
             )
             .count()
         )
-        historical_monthly_volume = max(6, int(round(recent_count / 2.0)))
+        historical_monthly_volume = int(round(recent_count / 2.0))
 
     price_diff = round(new_price_rupees - current_price_rupees, 2)
     price_change_pct = (
@@ -335,7 +365,10 @@ def simulate_what_if_pricing(
         "Asli munafa tabhi badhega jab material kharche aur silai ke ghante control mein rahenge."
     )
 
+    if historical_monthly_volume <= 0:
+        explanation = 'There is not enough comparable work in the last 60 days to estimate a monthly sales change. I will not invent an order volume.'
     return WhatIfSimulationResponse(
+        sufficient_data=historical_monthly_volume > 0,
         garment_type=garment_type,
         current_price_rupees=current_price_rupees,
         new_price_rupees=new_price_rupees,
@@ -652,6 +685,7 @@ def get_dashboard_summary(db: Session) -> DashboardStatsResponse:
     })
 
     return DashboardStatsResponse(
+        business_name=get_business_profile(db).business_name,
         today_deliveries_count=today_deliveries,
         active_orders_count=active_orders,
         overdue_orders_count=overdue_orders,
