@@ -103,7 +103,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
         {/* Quick Voice Assistant Banner Button */}
         <button
           onClick={onOpenVoice}
-          className="flex items-center space-x-3 bg-accent hover:bg-accent-pressed text-onAccent px-6 py-3.5 rounded-control shadow-subtle transition-all active:scale-95 flex-shrink-0"
+          className="flex items-center space-x-3 bg-accent hover:bg-accent-pressed text-onAccent px-6 py-3.5 rounded-control shadow-subtle transition-colors active:scale-[0.98] flex-shrink-0"
         >
           <div className="w-8 h-8 rounded-full bg-onAccent/20 flex items-center justify-center">
             <Mic className="w-5 h-5 text-onAccent" />
@@ -190,7 +190,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
         {/* Today's Deliveries */}
         <div
           onClick={() => onNavigate('orders')}
-          className="bg-surface rounded-card p-5 border border-borderSubtle shadow-subtle hover:border-accent/40 cursor-pointer transition-all"
+          className="bg-surface rounded-card p-5 border border-borderSubtle shadow-subtle hover:border-accent/40 cursor-pointer transition-colors"
         >
           <div className="flex items-center justify-between text-textSecondary text-xs font-medium mb-2">
             <span>Today's Deliveries</span>
@@ -205,7 +205,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
         {/* Overdue Orders */}
         <div
           onClick={() => onNavigate('orders')}
-          className={`bg-surface rounded-card p-5 border shadow-subtle cursor-pointer transition-all ${
+          className={`bg-surface rounded-card p-5 border shadow-subtle cursor-pointer transition-colors ${
             stats.overdue_orders_count > 0
               ? 'border-error/40 bg-error-subtle/30'
               : 'border-borderSubtle'
@@ -224,7 +224,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
         {/* Pending Payments */}
         <div
           onClick={() => onNavigate('finance')}
-          className="bg-surface rounded-card p-5 border border-borderSubtle shadow-subtle hover:border-accent/40 cursor-pointer transition-all"
+          className="bg-surface rounded-card p-5 border border-borderSubtle shadow-subtle hover:border-accent/40 cursor-pointer transition-colors"
         >
           <div className="flex items-center justify-between text-textSecondary text-xs font-medium mb-2">
             <span>Pending Payments</span>
@@ -239,7 +239,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
         {/* Monthly Earnings After Costs */}
         <div
           onClick={() => onNavigate('finance')}
-          className="bg-surface rounded-card p-5 border border-borderSubtle shadow-subtle hover:border-accent/40 cursor-pointer transition-all"
+          className="bg-surface rounded-card p-5 border border-borderSubtle shadow-subtle hover:border-accent/40 cursor-pointer transition-colors"
         >
           <div className="flex items-center justify-between text-textSecondary text-xs font-medium mb-2">
             <span>Earnings After Costs</span>
@@ -317,7 +317,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
               stats.priority_tasks.map((task) => (
                 <div
                   key={task.id}
-                  className="flex items-center justify-between p-3 rounded-control bg-background border border-borderSubtle hover:border-accent/30 transition-all text-xs"
+                  className="flex items-center justify-between p-3 rounded-control bg-background border border-borderSubtle hover:border-accent/30 transition-colors text-xs"
                 >
                   <div className="flex items-center space-x-3">
                     <div className="w-6 h-6 rounded-full bg-accent-subtle text-accent flex items-center justify-center font-bold">

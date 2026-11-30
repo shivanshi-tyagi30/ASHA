@@ -55,7 +55,9 @@ def calculate_category_profitability(db: Session) -> List[CategoryProfitabilityI
     profile = get_business_profile(db)
     desired_hourly_rupees = paise_to_rupees(profile.desired_hourly_earnings_paise)
 
-    orders = db.query(Order).filter(Order.status != "cancelled").all()
+    # Pending quotes are not earned revenue. Only completed work with recorded
+    # labour supports a meaningful historical hourly-earnings comparison.
+    orders = db.query(Order).filter(Order.status.in_(["completed", "delivered"]), Order.labour_hours > 0).all()
     categories_map: Dict[str, Dict[str, Any]] = {}
 
     for order in orders:

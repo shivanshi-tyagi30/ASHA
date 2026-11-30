@@ -127,7 +127,7 @@ export const CustomersPage: React.FC = () => {
 
         <button
           onClick={() => setShowCreateModal(true)}
-          className="flex items-center space-x-2 bg-accent hover:bg-accent-pressed text-onAccent px-5 py-3 rounded-control text-sm font-semibold shadow-subtle transition-all active:scale-95"
+          className="flex items-center space-x-2 bg-accent hover:bg-accent-pressed text-onAccent px-5 py-3 rounded-control text-sm font-semibold shadow-subtle transition-colors active:scale-[0.98]"
         >
           <Plus className="w-4 h-4" />
           <span>New Customer</span>
@@ -164,7 +164,7 @@ export const CustomersPage: React.FC = () => {
                   <div
                     key={c.id}
                     onClick={() => loadDetail(c.id)}
-                    className={`p-4 rounded-control border cursor-pointer transition-all ${
+                    className={`p-4 rounded-control border cursor-pointer transition-colors ${
                       isSelected
                         ? 'bg-accent-subtle/50 border-accent shadow-subtle'
                         : 'bg-surface border-borderSubtle hover:border-accent/40'

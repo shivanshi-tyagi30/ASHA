@@ -3,6 +3,7 @@ import re
 import uuid
 import json
 import datetime
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 from typing import Dict, Any, Optional, Tuple, List
 from sqlalchemy.orm import Session
@@ -25,6 +26,7 @@ from schemas import (
     paise_to_rupees,
     rupees_to_paise,
     VoiceTurnResponse,
+    FinancialDraft,
 )
 from analytics_engine import (
     calculate_category_profitability,
@@ -52,13 +54,16 @@ def resolve_relative_date(date_expr: str, base_time: Optional[datetime.datetime]
         "sunday": 6, "raviwar": 6, "itwar": 6,
     }
 
-    if "kal" in date_lower or "tomorrow" in date_lower:
-        target = base_time + datetime.timedelta(days=1)
-        return target.replace(hour=18, minute=0, second=0, microsecond=0).replace(tzinfo=None)
-
-    if "parso" in date_lower or "day after tomorrow" in date_lower:
-        target = base_time + datetime.timedelta(days=2)
-        return target.replace(hour=18, minute=0, second=0, microsecond=0).replace(tzinfo=None)
+    # Match longer phrases first: "day after tomorrow" contains "tomorrow".
+    offsets = [
+        (r"\b(day after tomorrow|parso)\b", 2),
+        (r"\b(tomorrow|kal)\b", 1),
+        (r"\b(today|aaj)\b", 0),
+    ]
+    for pattern, offset in offsets:
+        if re.search(pattern, date_lower):
+            target = base_time + datetime.timedelta(days=offset)
+            return target.replace(hour=18, minute=0, second=0, microsecond=0, tzinfo=None)
 
     for day_name, day_num in weekday_map.items():
         if day_name in date_lower:
@@ -79,7 +84,7 @@ def check_explicit_date(transcript: str, base_time: Optional[datetime.datetime] 
         "kal", "parso", "tarso", "sunday", "monday", "tuesday", "wednesday",
         "thursday", "friday", "saturday", "somwar", "mangalwar", "budhwar",
         "guruwar", "shukrawar", "shaniwar", "itwar", "raviwar", "hafte",
-        "din baad", "urgent", "today", "tomorrow"
+        "din baad", "urgent", "today", "aaj", "tomorrow"
     ]
     has_date = any(w in t_low for w in date_words)
     target_date = resolve_relative_date(transcript, base_time)
@@ -128,7 +133,7 @@ def transliterate_devanagari(text: str) -> str:
             if combined in DEVANAGARI_CONSONANTS:
                 ch = combined
                 i += 1
-        
+
         if ch in DEVANAGARI_VOWELS:
             out.append(DEVANAGARI_VOWELS[ch])
         elif ch in DEVANAGARI_CONSONANTS:
@@ -180,25 +185,25 @@ COMMON_TAILORING_TOKENS = {
     'कुर्ती': 'kurti', 'सलवार': 'salwar', 'प्लाजो': 'plazo', 'प्लाज़ो': 'plazo', 'अनारकली': 'anarkali',
     'पैंट': 'pant', 'पेंट': 'pant', 'शर्ट': 'shirt', 'फ्रॉक': 'frock', 'गाउन': 'gown',
     'फॉल पीको': 'fall piko', 'फाल पीको': 'fall piko', 'पीको': 'piko', 'अल्टर': 'alteration',
-    
+
     # Specs
     'गला': 'gala', 'गले': 'gala', 'नेक': 'neck', 'आस्तीन': 'astin', 'बाजू': 'sleeves',
     'डिजाइन': 'design', 'पैटर्न': 'pattern', 'फुल स्लीव्स': 'full sleeves', 'हाफ स्लीव्स': 'half sleeves',
-    
+
     # Connectors & Particles
     'का': 'ka', 'की': 'ka', 'के': 'ka', 'गा': 'ka', 'दा': 'ka', 'को': 'ka', 'ने': 'ne', 'से': 'se',
-    
+
     # Financials
     'रुपये': 'rupaye', 'रुपए': 'rupaye', 'रुपया': 'rupaye', 'रु': 'rs',
     'एडवांस': 'advance', 'एडवान्स': 'advance', 'जमा': 'advance', 'पेशगी': 'advance',
     'बाकी': 'baaki', 'बाक़ी': 'baaki',
-    
+
     # Verbs & Confirmations
     'बनाना': 'banana', 'बनाओ': 'banana', 'बना देना': 'banana', 'बना दो': 'banana',
     'हो गया': 'ho gaya', 'पूरा हो गया': 'ho gaya', 'सिल गया': 'sil gaya', 'बन गया': 'ban gaya',
     'हाँ': 'haan', 'हां': 'haan', 'हाँजी': 'haan', 'हांजी': 'haan', 'सेव': 'save', 'कर दो': 'kar do',
     'नहीं': 'nahi', 'ना': 'nahi', 'मत': 'mat', 'कैंसिल': 'cancel',
-    
+
     # Dates
     'कल': 'kal', 'परसों': 'parso', 'परसो': 'parso',
     'शनिवार': 'saturday', 'शुक्रवार': 'friday', 'सोमवार': 'monday',
@@ -234,18 +239,17 @@ def normalize_multilingual_transcript(text: str) -> str:
     return res
 
 
-def extract_money_amounts(text: str) -> List[int]:
-    """Extracts rupee amounts from text (e.g. ₹850, 850 rs, 300 advance)."""
+def extract_money_amounts(text: str) -> List[float]:
+    """Extract amounts including zero/small values, excluding hours and quantities."""
     norm = normalize_multilingual_transcript(text)
-    matches = re.findall(r"(?:₹|\bRs\.?|\bINR)?\s*(\d+)\b", norm, flags=re.IGNORECASE)
     results = []
-    for m in matches:
-        try:
-            val = int(m)
-            if 10 <= val <= 100000:
-                results.append(val)
-        except ValueError:
-            pass
+    for match in re.finditer(r"(?:₹|\bRs\.?|\bINR)?\s*(-?\d+(?:\.\d{1,2})?)\b", norm, flags=re.I):
+        suffix = norm[match.end():]
+        if re.match(r"\s*(?:ghante|ghanta|hours?|suits?|pieces?|inches|inch|cm)\b", suffix, re.I):
+            continue
+        value = float(match.group(1))
+        if 0 <= value <= 10000000:
+            results.append(int(value) if value.is_integer() else value)
     return results
 
 
@@ -480,20 +484,22 @@ class ConversationalEngine:
 
         # Check explicit advance keywords
         # 1. First priority: number directly AFTER advance word (e.g. "advance 100", "jama 200")
-        adv_after = re.search(r"\b(?:advance|adv|jama|peshgi|token)\s*(?:ke|diye|mila|mile|hai)?\s*(?:₹|\brs\.?|\binr)?\s*(\d+)\b", t_low)
+        adv_after = re.search(r"\b(?:advance|adv|jama|peshgi|token)\s*(?:ke|diye|mila|mile|hai)?\s*(?:₹|\brs\.?|\binr)?\s*(\d+(?:\.\d{1,2})?)\b", t_low)
         # 2. Second priority: number directly BEFORE advance word (e.g. "300 advance", "300 jama")
-        adv_before = re.search(r"(\d+)\s*(?:rupaye|rs)?\s*(?:advance|adv|jama|peshgi|token|de diye|de diya|mila|mile)\b", t_low)
+        adv_before = re.search(r"(?<![\d.])(\d+(?:\.\d{1,2})?)\s*(?:rupaye|rs)?\s*(?:advance|adv|jama|peshgi|token|de diye|de diya|mila|mile)\b", t_low)
 
         has_explicit_advance = False
         if adv_after:
-            advance_amount = int(adv_after.group(1))
+            advance_amount = float(adv_after.group(1))
             has_explicit_advance = True
         elif adv_before:
-            advance_amount = int(adv_before.group(1))
+            advance_amount = float(adv_before.group(1))
             has_explicit_advance = True
 
         if has_explicit_advance:
-            other_amounts = [a for a in amounts if a != advance_amount]
+            other_amounts = amounts.copy()
+            if advance_amount in other_amounts:
+                other_amounts.remove(advance_amount)
             if other_amounts:
                 total_amount = max(other_amounts)
             else:
@@ -506,15 +512,14 @@ class ConversationalEngine:
             # Check if user mentioned alternative prices / range: e.g. "450 ya 500", "450 to 500"
             range_match = re.search(r"(\d+)\s*(?:ya|or|se|to)\s*(\d+)", t_low)
             if range_match:
-                total_amount = int(range_match.group(1))
+                return None, 0, None
             elif len(amounts) >= 2:
                 total_amount = max(amounts)
             else:
                 total_amount = amounts[0]
 
         # In commerce, total order amount cannot be smaller than advance paid
-        if advance_amount > total_amount:
-            total_amount, advance_amount = advance_amount, total_amount
+        # Do not swap spoken values to make an invalid advance look valid.
 
         remaining_dues = max(0, total_amount - advance_amount)
         return total_amount, advance_amount, remaining_dues
@@ -535,7 +540,7 @@ class ConversationalEngine:
                 display_text="Action cancel kar diya gaya hai. Kuchh aur help chahiye?",
                 speech_text="Action cancel kar diya gaya hai. Kuch aur help chahiye?",
                 detected_intent="cancel",
-                confidence=1.0,
+
                 state="ready",
                 suggested_quick_replies=["Naya order banayein", "Aaj ki deliveries dekhein", "Pichle mahine ki kamai"],
             )
@@ -603,7 +608,7 @@ class ConversationalEngine:
             display_text=f"Maine suna: \"{transcript}\".\n\nAap naya order bol sakti hain (jaise *'Monika blouse 450'* ya *'Babita 600'*), payment note kar sakti hain, ya business ka hisaab pooch sakti hain.",
             speech_text=f"Maine suna: {transcript}. Aap naya order bol sakti hain, ya koi bhi hisaab pooch sakti hain.",
             detected_intent="unknown",
-            confidence=0.5,
+
             state="ready",
             suggested_quick_replies=[
                 "Neha ka Diwali wala suit phir se banana hai, ₹850, Saturday delivery, ₹300 advance",
@@ -637,7 +642,7 @@ class ConversationalEngine:
                 display_text=disp,
                 speech_text=speech,
                 detected_intent="disambiguate_customer",
-                confidence=0.95,
+
                 state="awaiting_clarification",
                 clarification_options=options,
                 suggested_quick_replies=options,
@@ -645,10 +650,7 @@ class ConversationalEngine:
 
         if not customer and new_cust_name:
             customer = self.db.query(Customer).filter(Customer.name.ilike(new_cust_name)).first()
-            if not customer:
-                customer = Customer(name=new_cust_name, is_repeat=False)
-                self.db.add(customer)
-                self.db.flush()
+            # A customer is a business record: create it only after confirmation.
 
         cust_display_name = customer.name if customer else (new_cust_name or "Customer")
         garment, specs = self._extract_garment_and_specs(transcript, customer)
@@ -689,7 +691,7 @@ class ConversationalEngine:
                 display_text=disp,
                 speech_text=speech,
                 detected_intent="clarify_amount",
-                confidence=0.9,
+
                 state="awaiting_clarification",
                 suggested_quick_replies=replies,
             )
@@ -698,12 +700,33 @@ class ConversationalEngine:
 
     def _handle_clarification(self, session: ConversationSession, transcript: str) -> VoiceTurnResponse:
         data = json.loads(session.extracted_fields_json or "{}")
+        if session.pending_intent == "select_existing_order":
+            choices = data["orders"]
+            chosen = [oid for label, oid in choices.items() if transcript.lower() in label.lower()]
+            if len(chosen) == 1:
+                session.order_id = chosen[0]
+                session.confirmation_status = "idle"
+                session.pending_intent = None
+                self.db.commit()
+                handler = self._handle_record_payment_intent if data["payment"] else self._handle_order_completion_intent
+                return handler(session, data["raw_transcript"])
+            return VoiceTurnResponse(session_id=session.id, display_text="Please choose one order.",
+                speech_text="Ek order chuniye.", detected_intent="disambiguate_order",
+                state="awaiting_clarification", clarification_options=list(choices))
+        if session.pending_intent == "expense_missing_amount":
+            return self._handle_record_expense_intent(session, data["raw_transcript"] + " " + transcript)
+        if session.pending_intent == "payment_missing_amount":
+            return self._handle_record_payment_intent(session, data["raw_transcript"] + " " + transcript)
+        if session.pending_intent == "completion_missing_details":
+            suffix = " ghante" if data["missing"] == "hours" else " rupaye material kharch"
+            return self._handle_order_completion_intent(session, data["raw_transcript"] + " " + transcript + suffix)
 
         # 1. Handling amount clarification
         if session.pending_intent == "create_order_pending_amount":
             amounts = extract_money_amounts(transcript)
             if amounts:
                 raw_transcript = data.get("raw_transcript", "")
+                raw_transcript = re.sub(r"\d+\s*(?:ya|or|se|to)\s*\d+", str(amounts[0]), raw_transcript, flags=re.I)
                 combined = f"{raw_transcript} {amounts[0]} rupaye"
                 session.confirmation_status = "idle"
                 session.pending_intent = None
@@ -743,9 +766,9 @@ class ConversationalEngine:
                 if existing_cust:
                     chosen_customer = existing_cust
                 else:
-                    chosen_customer = Customer(name=new_cust_name, is_repeat=False)
-                    self.db.add(chosen_customer)
-                    self.db.flush()
+                    chosen_customer = SimpleNamespace(
+                        id=None, name=new_cust_name, orders=[], measurements=None,
+                    )
 
         if not chosen_customer:
             return VoiceTurnResponse(
@@ -753,7 +776,7 @@ class ConversationalEngine:
                 display_text="Kripya customer ka naam batayein jaise: **Neha Sharma**, **Neha Verma**, ya naya naam.",
                 speech_text="Kripya customer ka naam batayein, Neha Sharma, Neha Verma, ya naya naam?",
                 detected_intent="disambiguate_customer",
-                confidence=0.8,
+
                 state="awaiting_clarification",
                 suggested_quick_replies=data.get("candidate_names", ["Neha Sharma", "Neha Verma"]),
             )
@@ -769,6 +792,18 @@ class ConversationalEngine:
         garment, specs = self._extract_garment_and_specs(transcript, customer)
         total_amount, advance_amount, outstanding = self._extract_financials(transcript)
 
+        if total_amount is None:
+            session.pending_intent = "create_order_pending_amount"
+            session.confirmation_status = "awaiting_clarification"
+            session.extracted_fields_json = json.dumps({"raw_transcript": transcript,
+                "customer_id": customer.id if customer else None,
+                "customer_name": customer.name if customer else customer_name_override})
+            self.db.commit()
+            return VoiceTurnResponse(session_id=session.id,
+                display_text="What is the agreed total price? Please give one amount.",
+                speech_text="Kul agreed rakam kitni hai? Ek rakam batayein.",
+                detected_intent="clarify_amount", state="awaiting_clarification")
+
         historical_meas = {}
         if customer and customer.measurements:
             m = customer.measurements
@@ -779,6 +814,19 @@ class ConversationalEngine:
                 "length": m.length,
                 "sleeves": m.sleeves,
             }
+
+        if customer and customer.orders and re.search(r"\b(phir|repeat|again|pichl|diwali)\w*", transcript.lower()):
+            past = sorted(customer.orders, key=lambda o: o.created_at, reverse=True)
+            if "diwali" in transcript.lower():
+                past = [o for o in past if "diwali" in (o.specifications or "").lower()]
+            if past:
+                reference = past[0]
+                if reference.historical_measurements:
+                    historical_meas = json.loads(reference.historical_measurements.snapshot_json)
+                previous_specs = reference.specifications or ""
+                if "full sleeves" in specs.lower():
+                    previous_specs = re.sub(r"half sleeves", "full sleeves", previous_specs, flags=re.I)
+                specs = previous_specs + (f", {specs}" if specs and specs not in previous_specs else "")
 
         target_delivery, has_date, day_str = check_explicit_date(transcript)
         cust_display_name = customer.name if customer else (customer_name_override or "Customer")
@@ -800,6 +848,7 @@ class ConversationalEngine:
         labour_h = hours_map.get(garment, 2.5)
 
         payload = {
+            "action_id": str(uuid.uuid4()),
             "customer_id": customer.id if customer else None,
             "customer_name": cust_display_name,
             "garment_type": garment,
@@ -853,45 +902,54 @@ class ConversationalEngine:
             display_text=disp_text,
             speech_text=speech_text,
             detected_intent="create_repeat_order" if customer and customer.orders else "create_order",
-            confidence=0.98,
+
             state="awaiting_confirmation",
             structured_preview=payload,
             suggested_quick_replies=["Haan, save kar do", f"Advance ₹{advance_amount or 200} tha", "Mat save karo"],
         )
 
+    def _resolve_existing_order(self, session, transcript, payment=False):
+        customer, new_name, candidates = self._extract_customer(transcript)
+        query = self.db.query(Order).filter(Order.status != "cancelled")
+        if customer:
+            query = query.filter(Order.customer_id == customer.id)
+        elif candidates:
+            query = query.filter(Order.customer_id.in_([c.id for c in candidates]))
+        else:
+            query = query.filter(Order.id == session.order_id) if session.order_id and not new_name else query.filter(Order.id == -1)
+        query = query.filter(Order.remaining_dues_paise > 0) if payment else query.filter(Order.status.in_(["pending", "in_progress"]))
+        orders = query.order_by(Order.created_at.desc()).all()
+        contextual = next((o for o in orders if o.id == session.order_id), None)
+        if contextual:
+            return contextual, None
+        if len(orders) == 1:
+            return orders[0], None
+        if not orders:
+            return None, VoiceTurnResponse(session_id=session.id,
+                display_text="No matching active order found. Please give the customer and order details.",
+                speech_text="Matching order nahi mila. Customer aur order batayein.",
+                detected_intent="order_not_found", state="ready")
+        options = [f"{o.customer.name} — {o.order_number}" for o in orders]
+        session.pending_intent = "select_existing_order"
+        session.confirmation_status = "awaiting_clarification"
+        session.extracted_fields_json = json.dumps({"raw_transcript": transcript,
+            "orders": {label: o.id for label, o in zip(options, orders)}, "payment": payment})
+        self.db.commit()
+        return None, VoiceTurnResponse(session_id=session.id,
+            display_text="Which order do you mean?", speech_text="Kaunsa order?",
+            detected_intent="disambiguate_order", state="awaiting_clarification",
+            clarification_options=options)
+
     # ---------------- ORDER COMPLETION & EXPENSES ----------------
 
     def _handle_order_completion_intent(self, session: ConversationSession, transcript: str) -> VoiceTurnResponse:
-        customer, new_name, _ = self._extract_customer(transcript)
-        active_order = None
-
-        if customer:
-            active_order = (
-                self.db.query(Order)
-                .filter(Order.customer_id == customer.id, Order.status.in_(["pending", "in_progress"]))
-                .order_by(Order.created_at.desc())
-                .first()
-            )
-            if not active_order:
-                active_order = (
-                    self.db.query(Order)
-                    .filter(Order.customer_id == customer.id)
-                    .order_by(Order.created_at.desc())
-                    .first()
-                )
-
-        if not active_order:
-            active_order = (
-                self.db.query(Order)
-                .filter(Order.status.in_(["pending", "in_progress"]))
-                .order_by(Order.created_at.desc())
-                .first()
-            )
-            if active_order and not customer:
-                customer = active_order.customer
+        active_order, clarification = self._resolve_existing_order(session, transcript)
+        if clarification:
+            return clarification
+        customer = active_order.customer
 
         t_low = transcript.lower()
-        hours = 3.0
+        hours = None
         m_h = re.search(r"(\d+(?:\.\d+)?)\s*(?:ghante|ghanta|hours|hour|h)", t_low)
         if m_h:
             hours = float(m_h.group(1))
@@ -902,10 +960,18 @@ class ConversationalEngine:
         elif "chaar" in t_low or "four" in t_low:
             hours = 4.0
 
-        material_expense = 150.0
         amounts = extract_money_amounts(transcript)
-        if amounts:
-            material_expense = float(amounts[0])
+        material_expense = float(amounts[0]) if amounts else None
+        if hours is None or material_expense is None:
+            missing = "hours" if hours is None else "material"
+            session.pending_intent = "completion_missing_details"
+            session.order_id = active_order.id
+            session.confirmation_status = "awaiting_clarification"
+            session.extracted_fields_json = json.dumps({"raw_transcript": transcript, "missing": missing})
+            self.db.commit()
+            question = "How many hours did the work take?" if missing == "hours" else "What was the material cost? Say 0 if there was no cost."
+            return VoiceTurnResponse(session_id=session.id, display_text=question, speech_text=question,
+                detected_intent="clarify_completion_details", state="awaiting_clarification")
 
         cust_name = customer.name if customer else (active_order.customer.name if active_order else "Customer")
 
@@ -929,13 +995,13 @@ class ConversationalEngine:
             f"- **Order**: {payload['order_number']}\n"
             f"- **Status**: Completed (Tayyar hai)\n"
             f"- **Labour Hours**: {hours} ghante\n"
-            f"- **Material Kharcha**: ₹{int(material_expense)}\n\n"
+            f"- **Material Kharcha**: ₹{material_expense}\n\n"
             f"**Save kar doon?**"
         )
 
         speech_text = (
-            f"{payload['customer_name']} ka suit complete mark kar diya gaya hai. "
-            f"{int(hours)} ghante labour aur {int(material_expense)} rupaye material kharcha save kar doon?"
+            f"{payload['customer_name']} ka order complete mark karna hai. "
+            f"{int(hours)} ghante labour aur {material_expense} rupaye material kharcha save kar doon?"
         )
 
         return VoiceTurnResponse(
@@ -943,7 +1009,7 @@ class ConversationalEngine:
             display_text=disp_text,
             speech_text=speech_text,
             detected_intent="complete_order",
-            confidence=0.96,
+
             state="awaiting_confirmation",
             structured_preview=payload,
             suggested_quick_replies=["Haan, save kar do", f"Kharcha ₹{int(material_expense + 50)} tha", "Mat save karo"],
@@ -952,29 +1018,26 @@ class ConversationalEngine:
     # ---------------- RECORD PAYMENT ----------------
 
     def _handle_record_payment_intent(self, session: ConversationSession, transcript: str) -> VoiceTurnResponse:
-        customer, new_name, _ = self._extract_customer(transcript)
-        target_order = None
-
-        if customer:
-            target_order = (
-                self.db.query(Order)
-                .filter(Order.customer_id == customer.id, Order.remaining_dues_paise > 0)
-                .order_by(Order.created_at.desc())
-                .first()
-            )
-
-        if not target_order:
-            target_order = (
-                self.db.query(Order)
-                .filter(Order.remaining_dues_paise > 0)
-                .order_by(Order.created_at.desc())
-                .first()
-            )
-            if target_order and not customer:
-                customer = target_order.customer
+        target_order, clarification = self._resolve_existing_order(session, transcript, payment=True)
+        if clarification:
+            return clarification
+        customer = target_order.customer
 
         amounts = extract_money_amounts(transcript)
-        payment_amount = float(amounts[0]) if amounts else 200.0
+        if not amounts:
+            session.pending_intent = "payment_missing_amount"
+            session.order_id = target_order.id
+            session.extracted_fields_json = json.dumps({"raw_transcript": transcript})
+            session.confirmation_status = "awaiting_clarification"
+            self.db.commit()
+            return VoiceTurnResponse(session_id=session.id, display_text="How much was paid?",
+                speech_text="Kitni rakam mili?", detected_intent="clarify_payment_amount",
+                state="awaiting_clarification")
+        payment_amount = float(amounts[0])
+        if payment_amount <= 0 or rupees_to_paise(payment_amount) > target_order.remaining_dues_paise:
+            return VoiceTurnResponse(session_id=session.id, display_text="Payment must be positive and cannot exceed the remaining dues. Please correct the amount.",
+                speech_text="Rakam baaki dues se zyada hai ya zero hai. Sahi rakam batayein.", detected_intent="invalid_payment",
+                state="ready")
 
         current_dues = paise_to_rupees(target_order.remaining_dues_paise) if target_order else 550.0
         new_dues = max(0.0, current_dues - payment_amount)
@@ -998,14 +1061,14 @@ class ConversationalEngine:
 
         disp_text = (
             f"**Payment Record Preview: {payload['customer_name']}**\n\n"
-            f"- **Rakam prapt hui**: ₹{int(payment_amount)}\n"
-            f"- **Purani baaki rakam**: ₹{int(current_dues)}\n"
-            f"- **Nayi baaki rakam**: ₹{int(new_dues)}\n\n"
+            f"- **Rakam prapt hui**: ₹{payment_amount}\n"
+            f"- **Purani baaki rakam**: ₹{current_dues}\n"
+            f"- **Nayi baaki rakam**: ₹{new_dues}\n\n"
             f"**Save kar doon?**"
         )
 
         speech_text = (
-            f"{int(payment_amount)} rupaye aur mile, ab {int(new_dues)} baaki rahenge. Save kar doon?"
+            f"{payment_amount} rupaye aur mile, ab {new_dues} baaki rahenge. Save kar doon?"
         )
 
         return VoiceTurnResponse(
@@ -1013,7 +1076,7 @@ class ConversationalEngine:
             display_text=disp_text,
             speech_text=speech_text,
             detected_intent="record_payment",
-            confidence=0.97,
+
             state="awaiting_confirmation",
             structured_preview=payload,
             suggested_quick_replies=["Haan, save kar do", f"Rakam ₹{int(payment_amount + 100)} thi", "Mat save karo"],
@@ -1024,7 +1087,14 @@ class ConversationalEngine:
     def _handle_record_expense_intent(self, session: ConversationSession, transcript: str) -> VoiceTurnResponse:
         t_low = transcript.lower()
         amounts = extract_money_amounts(transcript)
-        amount = float(amounts[0]) if amounts else 80.0
+        if not amounts:
+            session.pending_intent = "expense_missing_amount"
+            session.confirmation_status = "awaiting_clarification"
+            session.extracted_fields_json = json.dumps({"raw_transcript": transcript})
+            self.db.commit()
+            return VoiceTurnResponse(session_id=session.id, display_text="What was the expense amount?",
+                speech_text="Kharcha kitna tha?", detected_intent="clarify_expense_amount", state="awaiting_clarification")
+        amount = float(amounts[0])
 
         category = "Material"
         if "bijli" in t_low or "electricity" in t_low or "bill" in t_low:
@@ -1053,17 +1123,17 @@ class ConversationalEngine:
             f"**Kharcha Record Preview:**\n\n"
             f"- **Category**: {category}\n"
             f"- **Description**: {desc}\n"
-            f"- **Kharcha**: ₹{int(amount)}\n\n"
+            f"- **Kharcha**: ₹{amount}\n\n"
             f"**Save kar doon?**"
         )
-        speech = f"{category} mein {int(amount)} rupaye kharcha record kar doon?"
+        speech = f"{category} mein {amount} rupaye kharcha record kar doon?"
 
         return VoiceTurnResponse(
             session_id=session.id,
             display_text=disp,
             speech_text=speech,
             detected_intent="record_expense",
-            confidence=0.98,
+
             state="awaiting_confirmation",
             structured_preview=payload,
             suggested_quick_replies=["Haan, save kar do", "Mat save karo"],
@@ -1089,7 +1159,7 @@ class ConversationalEngine:
             display_text=f"Asha ke paas **\"{term.title()}\"** ka design pehle se saved nahi hai.\n\nKripya is design ke baare mein batayein (jaise: *'Deep round neck with golden lace border and latkan'*):",
             speech_text=f"{term} mere records mein nahi hai. Kaunsa gala hota hai yeh?",
             detected_intent="learn_vocabulary",
-            confidence=0.9,
+
             state="awaiting_clarification",
             suggested_quick_replies=["Deep round neck with golden lace border and latkan", "Simple square neck with dori"],
         )
@@ -1126,41 +1196,36 @@ class ConversationalEngine:
                 display_text=disp,
                 speech_text=speech,
                 detected_intent="retrieve_inactive_customers",
-                confidence=0.95,
+
                 state="ready",
             )
 
         # 1. Deliveries inquiry
         if "deliver" in t_low or "kal" in t_low or "aaj" in t_low:
-            tomorrow_start = datetime.datetime.utcnow().replace(hour=0, minute=0, second=0)
-            tomorrow_end = tomorrow_start + datetime.timedelta(days=2)
+            day_start = resolve_relative_date(transcript).replace(hour=0, minute=0, second=0, microsecond=0)
+            if not any(word in t_low for word in ["today", "tomorrow", "aaj", "kal", "parso"]):
+                day_start = get_current_kolkata_time().replace(hour=0, minute=0, second=0, microsecond=0, tzinfo=None)
+            day_end = day_start + datetime.timedelta(days=1)
             orders = (
                 self.db.query(Order)
-                .filter(Order.delivery_date >= tomorrow_start, Order.delivery_date <= tomorrow_end)
+                .filter(Order.delivery_date >= day_start, Order.delivery_date < day_end,
+                        Order.status.in_(["pending", "in_progress", "completed"]))
                 .all()
             )
-            if not orders:
-                orders = (
-                    self.db.query(Order)
-                    .filter(Order.status.in_(["pending", "in_progress"]))
-                    .order_by(Order.delivery_date.asc())
-                    .limit(3)
-                    .all()
-                )
 
             names = [f"{o.customer.name} ({o.garment_type})" for o in orders]
             disp = (
                 f"**Aane wali deliveries ({len(orders)} orders):**\n\n" +
                 "\n".join([f"- **{o.customer.name}**: {o.garment_type} (Status: {o.status.title()})" for o in orders])
             )
-            speech = f"Aane wali deliveries mein {', '.join(names[:2])} shamil hain."
+            speech = f"Aane wali deliveries mein {', '.join(names[:2])} shamil hain." if names else "Is din koi delivery nahi hai."
 
             return VoiceTurnResponse(
                 session_id=session.id,
                 display_text=disp,
                 speech_text=speech,
                 detected_intent="retrieve_deliveries",
-                confidence=0.95,
+
                 state="ready",
             )
 
@@ -1185,7 +1250,7 @@ class ConversationalEngine:
                 display_text=disp,
                 speech_text=speech,
                 detected_intent="retrieve_total_dues",
-                confidence=0.95,
+
                 state="ready",
             )
 
@@ -1204,7 +1269,7 @@ class ConversationalEngine:
                 display_text=disp,
                 speech_text=speech,
                 detected_intent="retrieve_customer_dues",
-                confidence=0.95,
+
                 state="ready",
             )
 
@@ -1228,7 +1293,7 @@ class ConversationalEngine:
                 display_text=disp,
                 speech_text=speech,
                 detected_intent="retrieve_earnings",
-                confidence=0.95,
+
                 state="ready",
             )
 
@@ -1253,7 +1318,7 @@ class ConversationalEngine:
             display_text=disp,
             speech_text=speech,
             detected_intent="retrieve_profitability",
-            confidence=0.95,
+
             state="ready",
         )
 
@@ -1295,7 +1360,7 @@ class ConversationalEngine:
             display_text=disp,
             speech_text=speech,
             detected_intent="check_capacity",
-            confidence=0.96,
+
             state="ready",
         )
 
@@ -1333,7 +1398,7 @@ class ConversationalEngine:
             display_text=disp,
             speech_text=speech,
             detected_intent="simulate_whatif",
-            confidence=0.96,
+
             state="ready",
         )
 
@@ -1366,7 +1431,7 @@ class ConversationalEngine:
             display_text="Kya aap is record ko save karna chahti hain? Boliye: **'Haan'** ya correction batayein jaise **'Nahi, 850 tha'** ya **'Mat save karo'**.",
             speech_text="Kya save kar doon? Haan boliye ya correction batayein.",
             detected_intent="awaiting_confirmation",
-            confidence=0.9,
+
             state="awaiting_confirmation",
             suggested_quick_replies=["Haan, save kar do", "Nahi, 850 tha", "Mat save karo"],
         )
@@ -1374,6 +1439,24 @@ class ConversationalEngine:
     def _handle_verbal_correction(self, session: ConversationSession, transcript: str) -> VoiceTurnResponse:
         payload = json.loads(session.extracted_fields_json or "{}")
         amounts = extract_money_amounts(transcript)
+
+        if amounts and session.pending_intent in ["record_payment", "complete_order_and_log_expenses", "record_expense"]:
+            value = float(amounts[0])
+            if session.pending_intent == "record_payment":
+                payload["payment_amount_rupees"] = value
+                payload["remaining_dues_rupees"] = max(0, payload.get("previous_dues_rupees", 0) - value)
+            elif session.pending_intent == "record_expense":
+                payload["amount_rupees"] = value
+            elif re.search(r"ghant|hours?", transcript.lower()):
+                payload["labour_hours"] = value
+            else:
+                payload["material_expense_rupees"] = value
+            session.extracted_fields_json = json.dumps(payload)
+            self.db.commit()
+            return VoiceTurnResponse(session_id=session.id,
+                display_text=f"Correction: {value}. Review the updated details. Save kar doon?",
+                speech_text=f"Correction {value}. Save kar doon?", detected_intent="correct_field",
+                state="awaiting_confirmation", structured_preview=payload)
 
         if amounts:
             corrected_val = amounts[0]
@@ -1408,7 +1491,7 @@ class ConversationalEngine:
             display_text=disp,
             speech_text=speech,
             detected_intent="correct_field",
-            confidence=0.98,
+
             state="awaiting_confirmation",
             structured_preview=payload,
             suggested_quick_replies=["Haan, ab save kar do", "Mat save karo"],
@@ -1424,15 +1507,32 @@ class ConversationalEngine:
                 display_text="Koi pending action nahi mila jise save karna ho.",
                 speech_text="Koi pending action nahi mila.",
                 detected_intent="none",
-                confidence=1.0,
+
                 state="ready",
             )
 
         payload = json.loads(session.extracted_fields_json or "{}")
+        if session.confirmation_status != "awaiting_confirmation":
+            return VoiceTurnResponse(
+                session_id=session_id, display_text="Please answer the clarification before confirming.",
+                speech_text="Please answer the clarification before confirming.",
+                detected_intent="clarification_required", state="awaiting_clarification",
+            )
         if overrides:
+            allowed = {"total_amount_rupees", "advance_payment_rupees"}
+            if set(overrides) - allowed:
+                from fastapi import HTTPException
+                raise HTTPException(422, "Only total and advance can be edited here.")
             payload.update(overrides)
 
         intent = session.pending_intent
+        if intent in ["create_order", "create_repeat_order"]:
+            try:
+                amounts = FinancialDraft.model_validate(payload)
+            except ValueError:
+                from fastapi import HTTPException
+                raise HTTPException(422, "Enter non-negative amounts; advance cannot exceed total.")
+            payload["remaining_dues_rupees"] = round(amounts.total_amount_rupees - amounts.advance_payment_rupees, 2)
 
         try:
             # 1. Execute order creation
@@ -1470,7 +1570,7 @@ class ConversationalEngine:
                     delivery_date=deliv_dt,
                     status="pending",
                     work_progress_pct=0,
-                    idempotency_key=f"order-voice-{session.id}",
+                    idempotency_key=f"order-voice-{session.id}-{payload.get('action_id', uuid.uuid4())}",
                 )
                 self.db.add(new_order)
                 self.db.flush()
@@ -1491,7 +1591,7 @@ class ConversationalEngine:
                             amount_paise=adv_paise,
                             payment_method="Cash",
                             notes="Advance payment received during order booking",
-                            idempotency_key=f"pay-voice-{session.id}",
+                            idempotency_key=f"pay-voice-{session.id}-{payload.get('action_id', uuid.uuid4())}",
                         )
                     )
 
@@ -1515,6 +1615,8 @@ class ConversationalEngine:
                     )
                 )
 
+                session.order_id = new_order.id
+                session.customer_id = customer_id
                 session.pending_intent = None
                 session.extracted_fields_json = "{}"
                 session.confirmation_status = "confirmed"
@@ -1535,7 +1637,7 @@ class ConversationalEngine:
                     display_text=disp,
                     speech_text=speech,
                     detected_intent="create_order_success",
-                    confidence=1.0,
+
                     state="success",
                     structured_preview={"order_number": order_num, "status": "saved"},
                 )
@@ -1591,7 +1693,7 @@ class ConversationalEngine:
                     display_text=disp,
                     speech_text=speech,
                     detected_intent="complete_order_success",
-                    confidence=1.0,
+
                     state="success",
                 )
 
@@ -1602,6 +1704,9 @@ class ConversationalEngine:
                 pay_paise = rupees_to_paise(float(payload.get("payment_amount_rupees", 200.0)))
 
                 order = self.db.query(Order).filter(Order.id == order_id).first() if order_id else None
+                if not order or pay_paise <= 0 or pay_paise > order.remaining_dues_paise:
+                    from fastapi import HTTPException
+                    raise HTTPException(422, "Payment must match an order and not exceed its remaining dues")
                 if order:
                     order.remaining_dues_paise = max(0, order.remaining_dues_paise - pay_paise)
                     cust_id = order.customer_id
@@ -1627,14 +1732,14 @@ class ConversationalEngine:
                     f"- **Rakam**: ₹{paise_to_rupees(pay_paise)}\n"
                     f"- **Remaining Dues**: ₹{rem}"
                 )
-                speech = f"{int(paise_to_rupees(pay_paise))} rupaye ki payment save ho gayi hai. Ab {int(rem)} rupaye baaki hain."
+                speech = f"{paise_to_rupees(pay_paise)} rupaye ki payment save ho gayi hai. Ab {rem} rupaye baaki hain."
 
                 return VoiceTurnResponse(
                     session_id=session.id,
                     display_text=disp,
                     speech_text=speech,
                     detected_intent="record_payment_success",
-                    confidence=1.0,
+
                     state="success",
                 )
 
@@ -1664,14 +1769,14 @@ class ConversationalEngine:
                     f"- **Rakam**: ₹{paise_to_rupees(amount_paise)}\n"
                     f"- **Details**: {desc}"
                 )
-                speech = f"{int(paise_to_rupees(amount_paise))} rupaye ka {category} kharcha save ho gaya."
+                speech = f"{paise_to_rupees(amount_paise)} rupaye ka {category} kharcha save ho gaya."
 
                 return VoiceTurnResponse(
                     session_id=session.id,
                     display_text=disp,
                     speech_text=speech,
                     detected_intent="record_expense_success",
-                    confidence=1.0,
+
                     state="success",
                 )
 
@@ -1699,17 +1804,20 @@ class ConversationalEngine:
                     display_text=disp,
                     speech_text=speech,
                     detected_intent="learn_vocabulary_success",
-                    confidence=1.0,
+
                     state="success",
                 )
 
         except Exception as e:
             self.db.rollback()
+            from fastapi import HTTPException
+            if isinstance(e, HTTPException):
+                raise
             return VoiceTurnResponse(
                 session_id=session.id,
                 display_text=f"Save karte samay error aaya: {str(e)}. Data safe hai, kripya dubara try karein.",
                 speech_text="Save karte samay error aaya. Kripya dubara try karein.",
                 detected_intent="error",
-                confidence=0.0,
+
                 state="error",
             )

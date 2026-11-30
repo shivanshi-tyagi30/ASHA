@@ -7,19 +7,20 @@ import {
   VolumeX,
   CheckCircle2,
   XCircle,
-  HelpCircle,
   Sparkles,
   Info,
   Edit3,
-  Calendar,
-  IndianRupee,
-  Scissors,
-  User,
   ShieldCheck,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { speechService, BrowserAudioRecorder } from '../services/speech';
+import { speechService } from '../services/speech';
 import { VoiceTurnResponse } from '../types';
+import { useDraftState } from '../services/draftStorage';
+
+type PendingRequest =
+  | { kind: 'turn'; id: string; text: string; sessionId: string; language: string }
+  | { kind: 'confirm'; id: string; sessionId: string; confirmed: boolean; overrides?: Record<string, number> };
+
 
 interface Message {
   id: string;
@@ -33,8 +34,16 @@ interface Message {
   timestamp: string;
 }
 
+// Render only supported inline formatting. React continues to escape all user text.
+function MessageText({ text }: { text: string }) {
+  return <div className="whitespace-pre-wrap">{text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((part, i) =>
+    part.startsWith('**') ? <strong key={i}>{part.slice(2, -2)}</strong>
+      : part.startsWith('`') ? <code key={i}>{part.slice(1, -1)}</code> : part
+  )}</div>;
+}
+
 export const VoiceAssistantPage: React.FC = () => {
-  const [messages, setMessages] = useState<Message[]>([
+  const [messages, setMessages] = useDraftState<Message[]>('messages', () => [
     {
       id: 'welcome',
       sender: 'asha',
@@ -44,27 +53,26 @@ export const VoiceAssistantPage: React.FC = () => {
     },
   ]);
 
-  const [inputTranscript, setInputTranscript] = useState('');
+  const [inputTranscript, setInputTranscript] = useDraftState('input', '');
   const [isListening, setIsListening] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [sessionId, setSessionId] = useState<string | undefined>(undefined);
+  const [sessionId, setSessionId] = useDraftState<string | undefined>('session', undefined);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [voiceLanguage, setVoiceLanguage] = useState<'en-IN' | 'hi-IN'>('en-IN');
-  const [audioVolume, setAudioVolume] = useState<number>(0);
-  const [activePreview, setActivePreview] = useState<Record<string, any> | null>(null);
-  const [isEditingPreview, setIsEditingPreview] = useState(false);
-  const [editFields, setEditFields] = useState<Record<string, any>>({});
+  const [voiceLanguage, setVoiceLanguage] = useDraftState<'en-IN' | 'hi-IN'>('language', 'en-IN');
+  const [activePreview, setActivePreview] = useDraftState<Record<string, any> | null>('preview', null);
+  const [isEditingPreview, setIsEditingPreview] = useDraftState('editing', false);
+  const [editFields, setEditFields] = useDraftState<Record<string, any>>('edits', {});
 
   const recognizerRef = useRef<any>(null);
-  const audioRecorderRef = useRef<BrowserAudioRecorder | null>(null);
-  const silenceTimerRef = useRef<any>(null);
+  const [pendingRequest, setPendingRequest] = useDraftState<PendingRequest | null>('request', null);
+  const busyRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Auto scroll to bottom of chat
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    messagesEndRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'nearest' });
   }, [messages, isProcessing, activePreview]);
 
   // Suggested quick prompt chips
@@ -107,59 +115,63 @@ export const VoiceAssistantPage: React.FC = () => {
     },
   ];
 
-  // Send turn to backend
-  const handleSend = async (textToSend?: string) => {
-    const text = (textToSend || inputTranscript).trim();
-    if (!text || isProcessing) return;
-
-    setErrorMessage(null);
-    setInputTranscript('');
-
-    // Append user message
-    const userMsg: Message = {
-      id: Math.random().toString(),
-      sender: 'user',
-      text,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-    };
-    setMessages((prev) => [...prev, userMsg]);
+  // Store the exact request before sending. A failed/reloaded request retains its ID.
+  const performRequest = async (request: PendingRequest) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setIsProcessing(true);
-
+    setErrorMessage(null);
+    speechService.stopSpeaking();
+    setIsSpeaking(false);
+    setPendingRequest(request);
     try {
-      const response: VoiceTurnResponse = await api.voiceTurn(text, sessionId);
+      const response: VoiceTurnResponse = request.kind === 'turn'
+        ? await api.voiceTurn(request.text, request.sessionId, request.language, request.id)
+        : await api.voiceConfirm(request.sessionId, request.confirmed, request.overrides, request.id);
+      if (response.state === 'error') throw new Error(response.display_text);
       setSessionId(response.session_id);
-
-      const ashaMsg: Message = {
-        id: Math.random().toString(),
-        sender: 'asha',
-        text: response.display_text,
-        speechText: response.speech_text,
-        structuredPreview: response.structured_preview,
+      setMessages(previous => [...previous, {
+        id: request.id, sender: 'asha', text: response.display_text,
+        speechText: response.speech_text, structuredPreview: response.structured_preview,
         clarificationOptions: response.clarification_options,
-        suggestedQuickReplies: response.suggested_quick_replies,
-        state: response.state,
+        suggestedQuickReplies: response.suggested_quick_replies, state: response.state,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
-
-      setMessages((prev) => [...prev, ashaMsg]);
-
-      if (response.structured_preview && response.state === 'awaiting_confirmation') {
-        setActivePreview(response.structured_preview);
-        setEditFields(response.structured_preview);
-      } else {
-        setActivePreview(null);
-      }
-
-      // Read out spoken response automatically
+      }]);
+      const preview = response.state === 'awaiting_confirmation' ? response.structured_preview || null : null;
+      setActivePreview(preview);
+      setEditFields(preview || {});
+      setIsEditingPreview(false);
+      setPendingRequest(null);
+      if (request.kind === 'turn') setInputTranscript('');
       if (response.speech_text) {
         setIsSpeaking(true);
-        speechService.speak(response.speech_text, 1.0, () => setIsSpeaking(false));
+        speechService.speak(response.speech_text, 1.0, () => setIsSpeaking(false), voiceLanguage);
       }
     } catch (err: any) {
-      setErrorMessage(err.message || 'Server se connect karne mein samasya aayi.');
+      if (err.status >= 400 && err.status < 500 && err.status !== 408) {
+        setPendingRequest(null);
+        setErrorMessage(err.message + ' Correct the details and try again.');
+      } else {
+        setErrorMessage(`${err.message || 'Connection failed.'} Your request is retained. Retry to check its result safely.`);
+      }
     } finally {
+      busyRef.current = false;
       setIsProcessing(false);
     }
+  };
+
+  const handleSend = async (textToSend?: string) => {
+    const text = (textToSend || inputTranscript).trim();
+    if (!text || busyRef.current || pendingRequest) return;
+    const requestSession = sessionId || crypto.randomUUID();
+    setSessionId(requestSession);
+    const id = crypto.randomUUID();
+    setMessages(previous => [...previous, {
+      id: `user-${id}`, sender: 'user', text,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    }]);
+    await performRequest({ kind: 'turn', id, text, sessionId: requestSession,
+      language: voiceLanguage === 'hi-IN' ? 'Hindi' : 'Hinglish' });
   };
 
   const latestTranscriptRef = useRef<string>('');
@@ -169,15 +181,14 @@ export const VoiceAssistantPage: React.FC = () => {
     if (isListening) {
       recognizerRef.current?.stop();
       setIsListening(false);
-      const spokenText = (latestTranscriptRef.current || inputTranscript).trim();
-      if (spokenText) {
-        handleSend(spokenText);
-      }
       return;
     }
 
+    if (isProcessing || pendingRequest) return;
+    speechService.stopSpeaking();
+    setIsSpeaking(false);
     setErrorMessage(null);
-    setInputTranscript('');
+    inputRef.current?.focus();
     latestTranscriptRef.current = '';
 
     const recognizer = speechService.createRecognizer(
@@ -189,8 +200,7 @@ export const VoiceAssistantPage: React.FC = () => {
         onFinal: (finalTranscript) => {
           latestTranscriptRef.current = finalTranscript;
           setInputTranscript(finalTranscript);
-          // Automatically send as soon as speech ends!
-          handleSend(finalTranscript);
+          // Let the user review dictation before explicit Send.
         },
         onError: (error) => {
           setErrorMessage(error);
@@ -220,42 +230,24 @@ export const VoiceAssistantPage: React.FC = () => {
     }
   };
 
-  // Confirm pending action
+  // Dispose microphone and playback when leaving the voice screen.
+  useEffect(() => () => {
+    recognizerRef.current?.abort();
+    speechService.stopSpeaking();
+  }, []);
+
   const handleConfirmAction = async (confirmed: boolean) => {
-    if (!sessionId) return;
-    setIsProcessing(true);
-    setErrorMessage(null);
-
-    try {
-      const overrides = isEditingPreview ? editFields : undefined;
-      const res = await api.voiceConfirm(sessionId, confirmed, overrides);
-      setActivePreview(null);
-      setIsEditingPreview(false);
-
-      const ashaMsg: Message = {
-        id: Math.random().toString(),
-        sender: 'asha',
-        text: res.display_text,
-        speechText: res.speech_text,
-        state: res.state,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      };
-      setMessages((prev) => [...prev, ashaMsg]);
-
-      if (res.speech_text) {
-        setIsSpeaking(true);
-        speechService.speak(res.speech_text, 1.0, () => setIsSpeaking(false));
-      }
-    } catch (err: any) {
-      setErrorMessage(err.message || 'Action confirm karne mein samasya aayi.');
-    } finally {
-      setIsProcessing(false);
-    }
+    if (!sessionId || busyRef.current || pendingRequest) return;
+    const overrides = confirmed && activePreview?.total_amount_rupees !== undefined ? {
+      total_amount_rupees: Number(editFields.total_amount_rupees),
+      advance_payment_rupees: Number(editFields.advance_payment_rupees),
+    } : undefined;
+    await performRequest({ kind: 'confirm', id: crypto.randomUUID(), sessionId, confirmed, overrides });
   };
 
   const handleSpeakMessage = (speechText: string) => {
     setIsSpeaking(true);
-    speechService.speak(speechText, 1.0, () => setIsSpeaking(false));
+    speechService.speak(speechText, 1.0, () => setIsSpeaking(false), voiceLanguage);
   };
 
   const stopSpeaking = () => {
@@ -284,7 +276,7 @@ export const VoiceAssistantPage: React.FC = () => {
           <div className="flex items-center space-x-2 text-xs bg-accent-subtle text-accent px-3 py-2 rounded-control border border-accent/20">
             <Info className="w-4 h-4 flex-shrink-0" />
             <span>
-              <strong>Wispr Flow Ready:</strong> Focus input below &amp; press shortcut (e.g. <code>Fn</code> or <code>Ctrl+Space</code>).
+              <strong>Wispr Flow Ready:</strong> Focus input below &amp; use your configured Wispr Flow shortcut or keyboard.
             </span>
           </div>
         </div>
@@ -314,14 +306,14 @@ export const VoiceAssistantPage: React.FC = () => {
               className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[85%] sm:max-w-[75%] rounded-control p-4 text-sm leading-relaxed transition-all ${
+                className={`max-w-[85%] sm:max-w-[75%] rounded-control p-4 text-sm leading-relaxed transition-colors ${
                   isUser
                     ? 'bg-accent text-onAccent rounded-tr-none'
                     : 'bg-background text-textPrimary border border-borderSubtle rounded-tl-none'
                 }`}
               >
                 {/* Render Markdown text cleanly */}
-                <div className="whitespace-pre-wrap">{msg.text}</div>
+                <MessageText text={msg.text} />
 
                 {/* Clarification Options pills if ambiguous */}
                 {msg.clarificationOptions && msg.clarificationOptions.length > 0 && (
@@ -380,14 +372,14 @@ export const VoiceAssistantPage: React.FC = () => {
         {/* Processing Indicator */}
         {isProcessing && (
           <div className="flex items-center space-x-2 text-textSecondary text-xs py-2 px-3 bg-surfaceMuted rounded-control w-fit">
-            <div className="w-2 h-2 rounded-full bg-accent animate-ping" />
+            <div className="w-2 h-2 rounded-full bg-accent animate-pulse" />
             <span>Asha soch rahi hai (Processing your voice)...</span>
           </div>
         )}
 
         {/* Error message */}
         {errorMessage && (
-          <div className="bg-error-subtle text-error border border-error/20 p-3 rounded-control text-xs flex items-center space-x-2">
+          <div role="alert" className="bg-error-subtle text-error border border-error/20 p-3 rounded-control text-xs flex items-center space-x-2">
             <XCircle className="w-4 h-4 flex-shrink-0" />
             <span>{errorMessage}</span>
           </div>
@@ -396,9 +388,16 @@ export const VoiceAssistantPage: React.FC = () => {
         <div ref={messagesEndRef} />
       </div>
 
+      {pendingRequest && !isProcessing && (
+        <div role="status" className="bg-warning-subtle text-warning p-4 rounded-control mb-4">
+          <p>Your previous request is retained. Retry it before starting another action.</p>
+          <button onClick={() => performRequest(pendingRequest)} className="min-h-[48px] underline font-semibold">Retry previous request</button>
+        </div>
+      )}
+
       {/* Structured Confirmation Card (When awaiting user confirmation) */}
       {activePreview && (
-        <div className="bg-accent-subtle/50 border-2 border-accent rounded-card p-5 shadow-subtle mb-6 transition-all">
+        <div className="bg-accent-subtle/50 border-2 border-accent rounded-card p-5 shadow-subtle mb-6 transition-colors">
           <div className="flex items-center justify-between mb-3">
             <div className="flex items-center space-x-2 text-accent font-semibold text-sm">
               <CheckCircle2 className="w-5 h-5" />
@@ -435,7 +434,9 @@ export const VoiceAssistantPage: React.FC = () => {
                 {isEditingPreview ? (
                   <input
                     type="number"
-                    value={editFields.total_amount_rupees || ''}
+                    aria-label="Total amount in rupees"
+                    min="0" step="0.01"
+                    value={editFields.total_amount_rupees ?? ''}
                     onChange={(e) =>
                       setEditFields({
                         ...editFields,
@@ -447,7 +448,7 @@ export const VoiceAssistantPage: React.FC = () => {
                     className="w-full border border-controlBorder rounded p-1 text-sm font-semibold mt-1"
                   />
                 ) : (
-                  <span className="font-bold text-accent text-base">₹{activePreview.total_amount_rupees}</span>
+                  <span className="font-bold text-accent text-base">₹{editFields.total_amount_rupees}</span>
                 )}
               </div>
             )}
@@ -457,7 +458,9 @@ export const VoiceAssistantPage: React.FC = () => {
                 {isEditingPreview ? (
                   <input
                     type="number"
-                    value={editFields.advance_payment_rupees || ''}
+                    aria-label="Advance received in rupees"
+                    min="0" step="0.01"
+                    value={editFields.advance_payment_rupees ?? ''}
                     onChange={(e) =>
                       setEditFields({
                         ...editFields,
@@ -469,14 +472,14 @@ export const VoiceAssistantPage: React.FC = () => {
                     className="w-full border border-controlBorder rounded p-1 text-sm font-semibold mt-1"
                   />
                 ) : (
-                  <span className="font-bold text-success text-base">₹{activePreview.advance_payment_rupees}</span>
+                  <span className="font-bold text-success text-base">₹{editFields.advance_payment_rupees}</span>
                 )}
               </div>
             )}
             {activePreview.remaining_dues_rupees !== undefined && (
               <div className="bg-surface p-3 rounded-control border border-borderSubtle">
                 <span className="text-textSecondary block">Remaining Dues</span>
-                <span className="font-bold text-error text-base">₹{activePreview.remaining_dues_rupees}</span>
+                <span className="font-bold text-error text-base">₹{editFields.remaining_dues_rupees}</span>
               </div>
             )}
             {activePreview.delivery_day_display && (
@@ -487,7 +490,7 @@ export const VoiceAssistantPage: React.FC = () => {
             )}
             {activePreview.labour_hours !== undefined && (
               <div className="bg-surface p-3 rounded-control border border-borderSubtle">
-                <span className="text-textSecondary block">Labour Logged</span>
+                <span className="text-textSecondary block">{activePreview.total_amount_rupees !== undefined ? "Estimated labour" : "Labour logged"}</span>
                 <span className="font-semibold text-textPrimary text-sm">{activePreview.labour_hours} Hours</span>
               </div>
             )}
@@ -503,16 +506,16 @@ export const VoiceAssistantPage: React.FC = () => {
           <div className="flex flex-wrap items-center gap-3">
             <button
               onClick={() => handleConfirmAction(true)}
-              disabled={isProcessing}
-              className="flex-1 min-h-[52px] bg-accent hover:bg-accent-pressed text-onAccent font-semibold px-6 py-3 rounded-control shadow-subtle flex items-center justify-center space-x-2 transition-all active:scale-95"
+              disabled={isProcessing || Boolean(pendingRequest)}
+              className="flex-1 min-h-[52px] bg-accent hover:bg-accent-pressed text-onAccent font-semibold px-6 py-3 rounded-control shadow-subtle flex items-center justify-center space-x-2 transition-colors active:scale-[0.98]"
             >
               <CheckCircle2 className="w-5 h-5" />
               <span>Haan, Save Kar Do (Confirm)</span>
             </button>
             <button
               onClick={() => handleConfirmAction(false)}
-              disabled={isProcessing}
-              className="min-h-[52px] bg-surface text-error border border-error/30 hover:bg-error-subtle font-semibold px-6 py-3 rounded-control flex items-center justify-center space-x-2 transition-all"
+              disabled={isProcessing || Boolean(pendingRequest)}
+              className="min-h-[52px] bg-surface text-error border border-error/30 hover:bg-error-subtle font-semibold px-6 py-3 rounded-control flex items-center justify-center space-x-2 transition-colors"
             >
               <XCircle className="w-5 h-5" />
               <span>Mat Save Karo (Cancel)</span>
@@ -525,7 +528,7 @@ export const VoiceAssistantPage: React.FC = () => {
       {isSpeaking && (
         <div className="flex items-center justify-between bg-surface p-3 rounded-control border border-borderSubtle shadow-subtle mb-4">
           <div className="flex items-center space-x-2 text-accent text-sm font-medium">
-            <Volume2 className="w-4 h-4 animate-bounce" />
+            <Volume2 className="w-4 h-4 " />
             <span>Asha is speaking...</span>
           </div>
           <button
@@ -540,21 +543,13 @@ export const VoiceAssistantPage: React.FC = () => {
 
       {/* Live Voice Listening Pulse & Status Banner */}
       {isListening && (
-        <div className="bg-accent/10 border-2 border-accent rounded-card p-4 shadow-subtle mb-4 transition-all">
+        <div className="bg-accent/10 border-2 border-accent rounded-card p-4 shadow-subtle mb-4 transition-colors">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center space-x-3">
-              {/* Dynamic 6-Bar Audio Waveform Visualizer */}
-              <div className="flex items-end space-x-1 h-7 px-1.5 py-1 bg-surface rounded-control border border-accent/30">
-                {[0.6, 1.2, 0.9, 1.4, 0.8, 1.1].map((mult, idx) => {
-                  const h = Math.max(4, Math.min(22, Math.round((Math.max(audioVolume, 8) * mult) / 3.5)));
-                  return (
-                    <div
-                      key={idx}
-                      className="w-1.5 bg-accent rounded-full transition-all duration-75"
-                      style={{ height: `${h}px` }}
-                    />
-                  );
-                })}
+              <div aria-hidden="true" className="flex items-end space-x-1 h-7 px-1.5 py-1 bg-surface rounded-control border border-accent/30">
+                {[0, 1, 2, 3, 4, 5].map(index => (
+                  <div key={index} className="w-1.5 bg-accent rounded-full" style={{ height: '4px' }} />
+                ))}
               </div>
 
               <div>
@@ -571,7 +566,7 @@ export const VoiceAssistantPage: React.FC = () => {
                     <span className="text-accent font-semibold">"{inputTranscript}"</span>
                   ) : (
                     <span className="text-textSecondary italic">
-                      Boliye (jaise: "sunita ka gala 450"). Bolte hi auto-send hoga.
+                      Boliye (jaise: "sunita ka gala 450"). Review karein, phir Send dabayein.
                     </span>
                   )}
                 </p>
@@ -582,15 +577,12 @@ export const VoiceAssistantPage: React.FC = () => {
               onClick={() => {
                 recognizerRef.current?.stop();
                 setIsListening(false);
-                const spokenText = (latestTranscriptRef.current || inputTranscript).trim();
-                if (spokenText) {
-                  handleSend(spokenText);
-                }
+
               }}
               className="text-xs font-semibold px-4 py-2.5 rounded-control bg-accent text-onAccent hover:bg-accent-pressed transition-colors shadow-subtle flex items-center justify-center space-x-1.5"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>Done (Bhejo)</span>
+              <span>Stop dictation</span>
             </button>
           </div>
         </div>
@@ -630,10 +622,10 @@ export const VoiceAssistantPage: React.FC = () => {
         {/* Prominent 64-unit Mic button per theme contract */}
         <button
           onClick={toggleListening}
-          className={`w-16 h-16 rounded-full flex items-center justify-center text-onAccent transition-all shadow-subtle flex-shrink-0 ${
+          className={`w-16 h-16 rounded-full flex items-center justify-center text-onAccent transition-colors shadow-subtle flex-shrink-0 ${
             isListening
               ? 'bg-error voice-listening-pulse'
-              : 'bg-accent hover:bg-accent-pressed active:scale-95'
+              : 'bg-accent hover:bg-accent-pressed active:scale-[0.98]'
           }`}
           title={isListening ? 'Stop listening' : 'Start browser voice recording'}
           aria-label={isListening ? 'Stop listening' : 'Start browser voice recording'}
@@ -659,14 +651,14 @@ export const VoiceAssistantPage: React.FC = () => {
                   ? 'Listening... Bolte rahiye...'
                   : 'Boliye ya Wispr Flow se dictate karein (e.g. Neha ka Diwali wala suit...)'
               }
-              className="w-full min-h-[52px] bg-surface border border-controlBorder rounded-control px-4 text-sm text-textPrimary placeholder:text-textDisabled focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+              className="w-full min-h-[52px] bg-surface border border-controlBorder rounded-control px-4 text-sm text-textPrimary placeholder:text-textDisabled focus:outline-none focus:ring-2 focus:ring-accent transition-colors"
             />
           </div>
 
           <button
             onClick={() => handleSend()}
-            disabled={!inputTranscript.trim() || isProcessing}
-            className="min-h-[52px] px-5 rounded-control bg-accent hover:bg-accent-pressed disabled:bg-surfaceMuted disabled:text-textDisabled text-onAccent font-semibold shadow-subtle transition-all flex items-center justify-center space-x-1"
+            disabled={!inputTranscript.trim() || isProcessing || Boolean(pendingRequest)}
+            className="min-h-[52px] px-5 rounded-control bg-accent hover:bg-accent-pressed disabled:bg-surfaceMuted disabled:text-textDisabled text-onAccent font-semibold shadow-subtle transition-colors flex items-center justify-center space-x-1"
             aria-label="Send message"
           >
             <Send className="w-5 h-5" />
@@ -685,7 +677,7 @@ export const VoiceAssistantPage: React.FC = () => {
             <button
               key={cmd.prompt}
               onClick={() => handleSend(cmd.prompt)}
-              className="text-left p-3 rounded-control bg-surface hover:bg-accent-subtle border border-borderSubtle transition-all group"
+              className="text-left p-3 rounded-control bg-surface hover:bg-accent-subtle border border-borderSubtle transition-colors group"
             >
               <div className="flex items-center justify-between mb-1">
                 <span className="text-[11px] font-semibold text-accent">{cmd.category}</span>

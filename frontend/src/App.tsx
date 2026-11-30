@@ -10,8 +10,14 @@ import { RemindersPage } from './pages/RemindersPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { api } from './services/api';
 
+const validTabs = ['dashboard', 'voice', 'orders', 'customers', 'finance', 'analytics', 'reminders', 'settings'];
+const readTab = () => {
+  const tab = window.location.hash.slice(1);
+  return validTabs.includes(tab) ? tab : 'dashboard';
+};
+
 export const App: React.FC = () => {
-  const [currentTab, setCurrentTab] = useState<string>('dashboard');
+  const [currentTab, setCurrentTab] = useState<string>(readTab);
   const [activeOrdersCount, setActiveOrdersCount] = useState(0);
   const [pendingRemindersCount, setPendingRemindersCount] = useState(0);
 
@@ -29,13 +35,25 @@ export const App: React.FC = () => {
     fetchBadges();
   }, [currentTab]);
 
+  const navigate = (tab: string) => {
+    window.location.hash = tab;
+    setCurrentTab(tab);
+  };
+  useEffect(() => {
+    const onHashChange = () => {
+      setCurrentTab(readTab());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
   return (
     <div className="min-h-screen bg-background text-textPrimary flex flex-col font-sans selection:bg-accent-subtle selection:text-accent">
       {/* Navigation Bar adhering strictly to theme contract */}
       <Navigation
         currentTab={currentTab}
-        onTabChange={(tab) => setCurrentTab(tab)}
-        onQuickVoiceClick={() => setCurrentTab('voice')}
+        onTabChange={(tab) => navigate(tab)}
+        onQuickVoiceClick={() => navigate('voice')}
         activeOrdersCount={activeOrdersCount}
         pendingRemindersCount={pendingRemindersCount}
       />
@@ -44,8 +62,8 @@ export const App: React.FC = () => {
       <main className="flex-1">
         {currentTab === 'dashboard' && (
           <HomePage
-            onNavigate={(tab) => setCurrentTab(tab)}
-            onOpenVoice={() => setCurrentTab('voice')}
+            onNavigate={(tab) => navigate(tab)}
+            onOpenVoice={() => navigate('voice')}
           />
         )}
         {currentTab === 'voice' && <VoiceAssistantPage />}

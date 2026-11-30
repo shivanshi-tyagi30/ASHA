@@ -273,3 +273,11 @@ class BusinessRecommendation(Base):
     is_actionable = Column(Boolean, default=True)
     is_dismissed = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+
+class VoiceRequestReceipt(Base):
+    """Response replay for sequential retries in the isolated single-user demo."""
+    __tablename__ = "voice_request_receipts"
+    request_id = Column(String(64), primary_key=True)
+    fingerprint = Column(String(64), nullable=False)
+    response_json = Column(Text, nullable=False)

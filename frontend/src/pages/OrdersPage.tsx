@@ -40,9 +40,9 @@ export const OrdersPage: React.FC = () => {
     specifications: '',
     design_preferences: '',
     total_amount_rupees: 850,
-    advance_payment_rupees: 300,
-    material_expense_rupees: 150,
-    labour_hours: 3.0,
+    advance_payment_rupees: 0,
+    material_expense_rupees: 0,
+    labour_hours: 0,
     delivery_date: new Date(Date.now() + 4 * 86400000).toISOString().split('T')[0],
   });
 
@@ -161,7 +161,7 @@ export const OrdersPage: React.FC = () => {
 
         <button
           onClick={() => setShowCreateModal(true)}
-          className="flex items-center space-x-2 bg-accent hover:bg-accent-pressed text-onAccent px-5 py-3 rounded-control text-sm font-semibold shadow-subtle transition-all active:scale-95"
+          className="flex items-center space-x-2 bg-accent hover:bg-accent-pressed text-onAccent px-5 py-3 rounded-control text-sm font-semibold shadow-subtle transition-colors active:scale-[0.98]"
         >
           <Plus className="w-4 h-4" />
           <span>New Order</span>
@@ -226,7 +226,7 @@ export const OrdersPage: React.FC = () => {
             return (
               <div
                 key={order.id}
-                className={`bg-surface rounded-card p-5 border shadow-subtle flex flex-col justify-between transition-all hover:border-accent/40 ${
+                className={`bg-surface rounded-card p-5 border shadow-subtle flex flex-col justify-between transition-colors hover:border-accent/40 ${
                   isOverdue ? 'border-error/50 bg-error-subtle/10' : 'border-borderSubtle'
                 }`}
               >

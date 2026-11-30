@@ -70,7 +70,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                 <button
                   key={tab.id}
                   onClick={() => onTabChange(tab.id)}
-                  className={`relative flex items-center space-x-1.5 px-2.5 lg:px-3 py-1.5 rounded-control text-xs lg:text-sm font-medium transition-all whitespace-nowrap ${
+                  className={`relative flex items-center space-x-1.5 px-2.5 lg:px-3 py-1.5 rounded-control text-xs lg:text-sm font-medium transition-colors whitespace-nowrap ${
                     isActive
                       ? 'bg-accent-subtle text-accent font-semibold'
                       : 'text-textSecondary hover:text-textPrimary hover:bg-surfaceMuted'
@@ -93,7 +93,7 @@ export const Navigation: React.FC<NavigationProps> = ({
           <div className="flex items-center space-x-2 flex-shrink-0 ml-2">
             <button
               onClick={onQuickVoiceClick}
-              className="flex items-center space-x-1.5 bg-accent hover:bg-accent-pressed text-onAccent px-3.5 py-2 rounded-control text-xs sm:text-sm font-semibold shadow-subtle transition-all active:scale-95 whitespace-nowrap"
+              className="flex items-center space-x-1.5 bg-accent hover:bg-accent-pressed text-onAccent px-3.5 py-2 rounded-control text-xs sm:text-sm font-semibold shadow-subtle transition-colors active:scale-[0.98] whitespace-nowrap"
               title="Speak or open Asha Voice Assistant"
             >
               <Mic className="w-4 h-4 flex-shrink-0" />
@@ -122,7 +122,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                   onClick={() => onTabChange('voice')}
                   className="flex flex-col items-center -mt-5"
                 >
-                  <div className="w-14 h-14 rounded-full bg-accent text-onAccent flex items-center justify-center shadow-lg active:scale-95 transition-transform">
+                  <div className="w-14 h-14 rounded-full bg-accent text-onAccent flex items-center justify-center shadow-lg active:scale-[0.98] transition-transform">
                     <Mic className="w-6 h-6" />
                   </div>
                   <span className="text-[10px] font-semibold text-accent mt-1">Speak</span>

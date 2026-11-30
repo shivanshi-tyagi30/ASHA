@@ -254,7 +254,7 @@ export const AnalyticsPage: React.FC = () => {
             <button
               onClick={handleCheckCapacity}
               disabled={loadingCapacity}
-              className="w-full min-h-[52px] bg-accent hover:bg-accent-pressed text-onAccent font-semibold rounded-control shadow-subtle transition-all active:scale-95 text-xs"
+              className="w-full min-h-[52px] bg-accent hover:bg-accent-pressed text-onAccent font-semibold rounded-control shadow-subtle transition-colors active:scale-[0.98] text-xs"
             >
               {loadingCapacity ? 'Checking...' : 'Check Capacity (Can I Deliver?)'}
             </button>
