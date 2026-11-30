@@ -10,7 +10,7 @@ Asha transforms everyday spoken interactions into structured, persistent busines
 
 ## 1. Architecture & Design Contract
 
-The application strictly complies with the design tokens declared in [theme.md](file:///c:/Users/Prachi%20Goel/OneDrive/Desktop/ASHA/theme.md):
+The application uses the design palette declared in [theme.md](theme.md). See [WORKING_STATUS.md](WORKING_STATUS.md) for verified behavior and remaining gaps. Existing page dimensions and layout are preserved.
 - **Surfaces & Background**: Warm paper background (`#F7F5F0`), surface cards (`#FFFEFA`), muted surfaces (`#EFECE5`).
 - **Typography & Dark Contrast**: Text Primary (`#242321`), Text Secondary (`#625E58`), Inter for sans-serif UI and Georgia for editorial welcome hero headings.
 - **Accents**: Restrained purple accent (`#6B4EFF`), pressed (`#5439D6`), subtle accent container (`#EEE9FF`).
@@ -24,7 +24,7 @@ The application strictly complies with the design tokens declared in [theme.md](
 - **Analytics Engine**: Deterministic financial intelligence (earnings per hour, underpricing alerts, capacity planning, ₹950 pricing formula, what-if simulations)
 - **Voice Pipeline**: Wispr Flow dictation integration instructions + Web Speech Recognition fallback + Web Speech Synthesis audio playback with separate display and speech text
 - **Data Export**: OpenPyXL multi-sheet Excel generator (.xlsx)
-- **Testing**: Automated pytest suite (`pytest backend/tests/`) covering 11 critical test scenarios
+- **Testing**: Automated pytest suite (`pytest backend/tests/`) covering 33 regression tests
 
 ---
 
@@ -49,7 +49,7 @@ ASHA/
 │   ├── excel_export.py              # OpenPyXL multi-sheet Excel exporter
 │   ├── requirements.txt             # Python dependencies
 │   └── tests/
-│       └── test_asha_backend.py     # Pytest automated test suite (11 test suites)
+│       └── test_asha_backend.py     # Pytest automated regression tests
 │
 └── frontend/                        # React + TypeScript + Vite Frontend
     ├── index.html                   # HTML entry point with Inter font
@@ -85,7 +85,7 @@ ASHA/
 
 ### Prerequisites
 - Python 3.10+ (tested with Python 3.13)
-- Node.js 18+ and npm (tested with Node v24)
+- Node.js 20.19+ or 22.12+ and npm (Vite requirement; tested here with Node v24)
 
 ### Step 1: Set Up Backend
 
@@ -106,7 +106,7 @@ ASHA/
 
 4. Start the FastAPI backend server:
    ```bash
-   python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+   PYTHONPATH=backend python -m uvicorn main:app --host 127.0.0.1 --port 8000
    ```
    *The backend will be available at: http://127.0.0.1:8000*
    *Interactive API Docs: http://127.0.0.1:8000/docs*
@@ -116,7 +116,7 @@ ASHA/
 1. In a separate terminal, navigate to the `frontend` directory and install packages:
    ```bash
    cd frontend
-   npm install
+   npm ci
    ```
 
 2. Start the Vite development server:
@@ -191,30 +191,23 @@ ASHA/
 
 ---
 
-## 6. Automated Test Suite Results
+## 6. Validation and current limitations
 
-Run backend tests using:
+Run backend tests from the repository root:
 ```bash
-python -m pytest backend/tests/ -v -W ignore
+python -m pytest backend/tests/ -q --disable-warnings
 ```
+Tests use an automatically created disposable SQLite database. They do not reset your development database.
 
-All 11 test suites pass with 100% success:
-- `test_health_check` — API health check endpoint
-- `test_dashboard_stats` — Real database calculation of metrics
-- `test_customer_disambiguation` — Multi-customer ambiguity resolution
-- `test_verbal_correction_and_cancellation` — In-flight verbal corrections & verbal cancellation
-- `test_pricing_recommendation_formula_950` — Validates the exact ₹950 formula calculation
-- `test_category_profitability_and_underpricing` — Yield per working hour & underpricing detection
-- `test_capacity_estimation` — Workload backlog vs remaining capacity
-- `test_vocabulary_learning_and_reuse` — Dynamic vocabulary persistence
-- `test_business_retrieval_queries` — Retrieval questions in Hindi and Hinglish
-- `test_excel_export` — Generates valid multi-sheet .xlsx file
-- `test_full_mandatory_neha_scenario` — Validates the complete 3-step Neha scenario:
-  - Exactly 1 new order created
-  - Two payments totalling ₹500
-  - ₹350 outstanding dues
-  - ₹150 material expense recorded
-  - 3 labour hours logged
-  - ₹700 earnings after material costs
-  - Approximately ₹233.33 earnings per working hour
-  - Idempotent with zero duplicate records
+The reviewed branch passes **33 backend tests**, the TypeScript/production build, and browser checks of the main Neha workflow. Lint completes with warnings; Python emits deprecation warnings. This is a rule-based demo, not a completed GPT integration. See [WORKING_STATUS.md](WORKING_STATUS.md) for the full verification scope and unresolved features.
+
+With the backend and Vite running against a disposable fictional database, run the browser checks:
+```bash
+python -m pip install playwright
+CHROMIUM_PATH=/usr/bin/chromium python scripts/check_browser.py
+```
+Use `CHROMIUM_PATH` for your installed Chromium executable, or install Playwright Chromium and pass its path. `ASHA_URL` overrides the default local test URL. The browser check creates fictional orders and payments; use a separate test database.
+
+The frontend uses same-origin `/api` requests through Vite's existing development proxy. A separate API origin can be configured at build time using `VITE_API_BASE_URL`. For a deployed frontend, route `/api` to FastAPI or configure that variable appropriately. Inter is bundled locally rather than fetched from Google Fonts.
+
+Configuration variables must be exported into the server process; the backend does not automatically load `.env`. The optional AI/TTS entries in `.env.example` are planning placeholders, not implemented integrations.

@@ -1,6 +1,7 @@
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+from decimal import Decimal, ROUND_HALF_UP
 
 
 # Helper utilities for paise / rupee conversions
@@ -9,7 +10,18 @@ def paise_to_rupees(paise: int) -> float:
 
 
 def rupees_to_paise(rupees: float) -> int:
-    return int(round(rupees * 100))
+    return int((Decimal(str(rupees)) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+class FinancialDraft(BaseModel):
+    total_amount_rupees: float = Field(ge=0, allow_inf_nan=False)
+    advance_payment_rupees: float = Field(ge=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def check_advance(self):
+        if self.advance_payment_rupees > self.total_amount_rupees:
+            raise ValueError("Advance cannot exceed total amount")
+        return self
 
 
 # ---------------- CUSTOMER SCHEMAS ----------------
@@ -98,10 +110,10 @@ class OrderBase(BaseModel):
     garment_type: str
     specifications: Optional[str] = None
     design_preferences: Optional[str] = None
-    total_amount_rupees: float
-    advance_payment_rupees: float = 0.0
-    material_expense_rupees: float = 0.0
-    labour_hours: float = 0.0
+    total_amount_rupees: float = Field(ge=0, allow_inf_nan=False)
+    advance_payment_rupees: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+    material_expense_rupees: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+    labour_hours: float = Field(default=0.0, ge=0, allow_inf_nan=False)
     delivery_date: datetime
     status: str = "pending"
     work_progress_pct: int = 0
@@ -195,7 +207,7 @@ class OrderResponse(BaseModel):
 class PaymentCreate(BaseModel):
     customer_id: int
     order_id: Optional[int] = None
-    amount_rupees: float
+    amount_rupees: float = Field(ge=0, allow_inf_nan=False)
     payment_method: str = "Cash"
     notes: Optional[str] = None
     idempotency_key: Optional[str] = None
@@ -205,13 +217,13 @@ class ExpenseCreate(BaseModel):
     order_id: Optional[int] = None
     category: str = "Material"
     description: str
-    amount_rupees: float
+    amount_rupees: float = Field(ge=0, allow_inf_nan=False)
     expense_date: Optional[datetime] = None
 
 
 class LabourRecordCreate(BaseModel):
     order_id: int
-    hours_spent: float
+    hours_spent: float = Field(ge=0, allow_inf_nan=False)
     activity_description: Optional[str] = None
 
 
@@ -351,10 +363,10 @@ class WorkloadCapacityCheckResponse(BaseModel):
 
 class PricingRecommendationRequest(BaseModel):
     garment_type: str
-    material_expense_rupees: float
-    estimated_labour_hours: float
+    material_expense_rupees: float = Field(ge=0, allow_inf_nan=False)
+    estimated_labour_hours: float = Field(ge=0, allow_inf_nan=False)
     desired_hourly_earnings_rupees: Optional[float] = None
-    additional_overhead_rupees: float = 0.0
+    additional_overhead_rupees: float = Field(default=0.0, ge=0, allow_inf_nan=False)
 
 
 class PricingRecommendationResponse(BaseModel):
@@ -435,6 +447,7 @@ class DashboardStatsResponse(BaseModel):
 
 # ---------------- VOICE & CONVERSATION SCHEMAS ----------------
 class VoiceTurnRequest(BaseModel):
+    request_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
     session_id: Optional[str] = None
     user_transcript: str
     preferred_language: Optional[str] = "Hinglish"
@@ -445,7 +458,7 @@ class VoiceTurnResponse(BaseModel):
     display_text: str
     speech_text: str
     detected_intent: str
-    confidence: float
+    confidence: Optional[float] = None
     state: str  # ready, listening, processing, speaking, awaiting_confirmation, awaiting_clarification, success, error
     structured_preview: Optional[Dict[str, Any]] = None
     clarification_options: Optional[List[str]] = None
@@ -453,6 +466,7 @@ class VoiceTurnResponse(BaseModel):
 
 
 class VoiceConfirmRequest(BaseModel):
+    request_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
     session_id: str
     confirmed: bool  # True for "Haan", False for "Mat save karo"
     overrides: Optional[Dict[str, Any]] = None  # for field edits

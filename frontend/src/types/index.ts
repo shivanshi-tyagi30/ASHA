@@ -257,7 +257,7 @@ export interface VoiceTurnResponse {
   display_text: string;
   speech_text: string;
   detected_intent: string;
-  confidence: number;
+  confidence: number | null;
   state: 'ready' | 'listening' | 'processing' | 'speaking' | 'awaiting_confirmation' | 'awaiting_clarification' | 'success' | 'error';
   structured_preview?: Record<string, any>;
   clarification_options?: string[];

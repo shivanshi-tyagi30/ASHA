@@ -56,8 +56,13 @@ def test_customer_disambiguation():
     })
     assert res_clarify.status_code == 200
     data2 = res_clarify.json()
-    assert data2["state"] == "awaiting_confirmation"
-    assert "Neha Sharma" in data2["display_text"]
+    assert data2["state"] == "awaiting_clarification"
+    assert data2["detected_intent"] == "clarify_amount"
+    res_price = client.post("/api/voice/turn", json={
+        "session_id": session_id, "user_transcript": "850",
+    }).json()
+    assert res_price["state"] == "awaiting_confirmation"
+    assert "Neha Sharma" in res_price["display_text"]
 
 
 def test_neha_aggrawal_new_customer_and_zero_advance():
@@ -77,6 +82,13 @@ def test_neha_aggrawal_new_customer_and_zero_advance():
     })
     assert res2.status_code == 200
     data2 = res2.json()
+    # A range is ambiguous; ask for a price rather than silently choosing 450.
+    assert data2["state"] == "awaiting_clarification"
+    assert data2["detected_intent"] == "clarify_amount"
+    res_price = client.post("/api/voice/turn", json={
+        "session_id": session_id, "user_transcript": "450",
+    })
+    data2 = res_price.json()
     assert data2["state"] == "awaiting_confirmation"
     assert "Neha Aggrawal" in data2["display_text"]
     preview = data2["structured_preview"]
@@ -189,7 +201,10 @@ def test_business_retrieval_queries():
     for q in queries:
         res = client.post("/api/voice/turn", json={"user_transcript": q})
         assert res.status_code == 200
-        assert res.json()["confidence"] >= 0.8
+        assert res.json()["confidence"] is None
+        assert res.json()["detected_intent"].startswith("retrieve_")
+        assert res.json()["display_text"]
+        assert res.json()["speech_text"]
 
 
 def test_excel_export():
@@ -346,3 +361,199 @@ def test_full_mandatory_neha_scenario():
     assert len(db.query(Order).filter(Order.id == new_order.id).all()) == 1
 
     db.close()
+
+
+@pytest.mark.parametrize('phrase,days', [
+    ('today', 0), ('aaj', 0), ('tomorrow', 1), ('kal', 1),
+    ('day after tomorrow', 2), ('parso', 2), ('Saturday', 5),
+])
+def test_relative_dates_use_india_calendar(phrase, days):
+    import datetime
+    from zoneinfo import ZoneInfo
+    from conversational_engine import resolve_relative_date
+    base = datetime.datetime(2026, 11, 30, 23, 30, tzinfo=ZoneInfo('Asia/Kolkata'))
+    result = resolve_relative_date(phrase, base)
+    assert result.date() == (base + datetime.timedelta(days=days)).date()
+    assert result.hour == 18
+
+
+def test_cancelled_draft_does_not_create_customer():
+    with SessionLocal() as db:
+        count = db.query(Customer).count()
+    draft = client.post('/api/voice/turn', json={
+        'user_transcript': 'Kavita Bansal ka blouse 900, Friday delivery',
+    }).json()
+    assert draft['state'] == 'awaiting_confirmation'
+    client.post('/api/voice/confirm', json={'session_id': draft['session_id'], 'confirmed': False})
+    with SessionLocal() as db:
+        assert db.query(Customer).count() == count
+
+
+def test_two_orders_in_one_conversation_and_response_replay():
+    session_id = 'regression-two-orders'
+    for i in range(2):
+        request = {'session_id': session_id, 'request_id': f'turn-{i}',
+                   'user_transcript': 'Neha Sharma ka suit 850, Friday delivery, 300 advance'}
+        draft = client.post('/api/voice/turn', json=request)
+        assert draft.json()['state'] == 'awaiting_confirmation'
+        assert client.post('/api/voice/turn', json=request).json() == draft.json()
+        confirm = {'session_id': session_id, 'confirmed': True, 'request_id': f'confirm-{i}'}
+        saved = client.post('/api/voice/confirm', json=confirm)
+        assert saved.json()['state'] == 'success'
+        assert client.post('/api/voice/confirm', json=confirm).json() == saved.json()
+    with SessionLocal() as db:
+        new_orders = db.query(Order).filter(Order.idempotency_key.like(f'order-voice-{session_id}-%')).all()
+        assert len(new_orders) == 2
+        assert sum(len(o.payments) for o in new_orders) == 2
+
+
+def test_request_id_cannot_be_reused_for_different_input():
+    request = {'request_id': 'same-id', 'user_transcript': 'Neha Sharma ka suit 850'}
+    assert client.post('/api/voice/turn', json=request).status_code == 200
+    request['user_transcript'] = 'Neha Sharma ka suit 950'
+    assert client.post('/api/voice/turn', json=request).status_code == 409
+
+
+def test_invalid_preview_edits_cannot_mutate_records():
+    draft = client.post('/api/voice/turn', json={'user_transcript': 'Neha Sharma ka suit 850'}).json()
+    with SessionLocal() as db:
+        count = db.query(Order).count()
+    for overrides in [{'total_amount_rupees': -10}, {'advance_payment_rupees': 900}, {'customer_id': 999}]:
+        res = client.post('/api/voice/confirm', json={
+            'session_id': draft['session_id'], 'confirmed': True, 'overrides': overrides,
+        })
+        assert res.status_code == 422
+    with SessionLocal() as db:
+        assert db.query(Order).count() == count
+    # Validation failures leave the original draft usable.
+    res = client.post('/api/voice/confirm', json={
+        'session_id': draft['session_id'], 'confirmed': True,
+        'overrides': {'total_amount_rupees': 900, 'advance_payment_rupees': 300},
+    })
+    assert res.json()['state'] == 'success'
+
+
+def test_ambiguous_payment_does_not_choose_another_customer():
+    with SessionLocal() as db:
+        for name in ['Neha Sharma', 'Neha Verma']:
+            customer = db.query(Customer).filter(Customer.name == name).one()
+            order = db.query(Order).filter(Order.customer_id == customer.id).first()
+            order.remaining_dues_paise = 50000
+        db.commit()
+    res = client.post('/api/voice/turn', json={'user_transcript': 'Neha ne 200 aur de diye'}).json()
+    assert res['state'] == 'awaiting_clarification'
+    assert res['detected_intent'] == 'disambiguate_order'
+    with SessionLocal() as db:
+        count = db.query(Payment).count()
+    # Confirming without resolving an order must not execute anything.
+    confirm = client.post('/api/voice/confirm', json={'session_id': res['session_id'], 'confirmed': True}).json()
+    assert confirm['state'] == 'awaiting_clarification'
+    with SessionLocal() as db:
+        assert db.query(Payment).count() == count
+
+
+def test_repeat_order_uses_historical_not_current_measurements():
+    from models import CustomerMeasurement
+    with SessionLocal() as db:
+        customer = db.query(Customer).filter(Customer.name == 'Neha Sharma').one()
+        customer.measurements.bust = 44
+        customer.measurements.waist = 38
+        db.commit()
+    draft = client.post('/api/voice/turn', json={
+        'user_transcript': 'Neha Sharma ka Diwali wala suit phir se banana hai, full sleeves, 850, Saturday delivery',
+    }).json()
+    assert draft['structured_preview']['measurements']['bust'] == 36
+    assert draft['structured_preview']['measurements']['waist'] == 30
+    assert 'full sleeves' in draft['structured_preview']['specifications'].lower()
+
+
+def test_delivery_query_does_not_substitute_unrelated_dates():
+    import datetime
+    from analytics_engine import get_current_kolkata_time
+    target = get_current_kolkata_time().replace(tzinfo=None) + datetime.timedelta(days=1)
+    with SessionLocal() as db:
+        db.query(Order).update({'delivery_date': target + datetime.timedelta(days=10)})
+        db.commit()
+    result = client.post('/api/voice/turn', json={'user_transcript': 'Kal kya deliver karna hai?'}).json()
+    assert '(0 orders)' in result['display_text']
+    assert 'koi delivery nahi' in result['speech_text']
+
+
+def test_payment_retry_is_idempotent_and_bad_customer_is_rejected():
+    with SessionLocal() as db:
+        order = db.query(Order).filter(Order.remaining_dues_paise >= 20000, Order.status != 'cancelled').first()
+        payload = {'customer_id': order.customer_id, 'order_id': order.id,
+                   'amount_rupees': 100, 'idempotency_key': 'retry-payment'}
+        old_dues = order.remaining_dues_paise
+    first = client.post('/api/finance/payments', json=payload)
+    assert first.status_code == 200
+    assert client.post('/api/finance/payments', json=payload).json() == first.json()
+    with SessionLocal() as db:
+        assert db.get(Order, payload['order_id']).remaining_dues_paise == old_dues - 10000
+    payload.update(idempotency_key='different-payment', customer_id=99999)
+    assert client.post('/api/finance/payments', json=payload).status_code == 404
+
+
+def test_negative_money_and_excess_advance_are_rejected():
+    with SessionLocal() as db:
+        customer_id = db.query(Customer).first().id
+    assert client.post('/api/finance/payments', json={'customer_id': customer_id, 'amount_rupees': -1}).status_code == 422
+    request = {'customer_id': customer_id, 'garment_type': 'Suit',
+               'total_amount_rupees': 500, 'advance_payment_rupees': 600,
+               'delivery_date': '2026-12-05T18:00:00'}
+    assert client.post('/api/orders', json=request).status_code == 422
+
+
+def test_rupees_round_to_integer_paise():
+    from schemas import rupees_to_paise
+    assert rupees_to_paise(1.005) == 101
+    assert rupees_to_paise(850.25) == 85025
+
+
+def test_invalid_audio_is_reported_as_failure():
+    res = client.post('/api/voice/transcribe', files={'file': ('invalid.wav', b'x' * 120, 'audio/wav')})
+    assert res.status_code == 422
+
+
+def test_pending_orders_do_not_inflate_historical_hourly_earnings():
+    before = client.get('/api/analytics/profitability').json()
+    with SessionLocal() as db:
+        customer_id = db.query(Customer).first().id
+    result = client.post('/api/orders', json={
+        'customer_id': customer_id, 'garment_type': 'Suit',
+        'total_amount_rupees': 100000, 'delivery_date': '2026-12-05T18:00:00',
+    })
+    assert result.status_code == 200
+    assert client.get('/api/analytics/profitability').json() == before
+
+
+def test_completion_asks_for_missing_hours_and_costs():
+    draft = client.post('/api/voice/turn', json={
+        'user_transcript': 'Neha Sharma ka suit 850, Friday delivery',
+    }).json()
+    sid = draft['session_id']
+    client.post('/api/voice/confirm', json={'session_id': sid, 'confirmed': True})
+    def turn(text):
+        return client.post('/api/voice/turn', json={'session_id': sid, 'user_transcript': text}).json()
+    res = turn('Neha ka suit ho gaya')
+    assert res['state'] == 'awaiting_clarification'
+    assert 'hours' in res['display_text']
+    res = turn('3')
+    assert res['state'] == 'awaiting_clarification'
+    assert 'material cost' in res['display_text']
+    res = turn('0')
+    assert res['state'] == 'awaiting_confirmation'
+    assert res['structured_preview']['labour_hours'] == 3
+    assert res['structured_preview']['material_expense_rupees'] == 0
+    assert res['confidence'] is None
+
+
+def test_small_and_fractional_amounts_are_not_confused_with_hours():
+    from conversational_engine import extract_money_amounts, ConversationalEngine
+    assert extract_money_amounts('3 ghante, ₹1.50 material') == [1.5]
+    assert extract_money_amounts('0 rupaye material') == [0]
+    with SessionLocal() as db:
+        total, advance, dues = ConversationalEngine(db)._extract_financials('850.25 total, 100.25 advance')
+    assert total == 850.25
+    assert advance == 100.25
+    assert dues == 750

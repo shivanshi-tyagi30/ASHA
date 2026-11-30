@@ -17,45 +17,44 @@ import {
   VoiceTurnResponse,
   DailyBriefing,
 } from '../types';
-const getApiBase = () => {
-  if (typeof window !== 'undefined') {
-    const host = window.location.hostname || '127.0.0.1';
-    if (host === 'localhost' || host === '127.0.0.1') {
-      return `http://${host}:8000/api`;
-    }
-  }
-  return '/api';
-};
+// Use Vite's proxy in development and the same-origin /api route in staging.
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
 
-const API_BASE = getApiBase();
+async function voiceError(res: Response): Promise<never> {
+  const body = await res.json().catch(() => ({}));
+  const message = typeof body.detail === 'string' ? body.detail : `Voice request failed (${res.status})`;
+  throw Object.assign(new Error(message), { status: res.status });
+}
 
 export const api = {
   // Voice Assistant
-  voiceTurn: async (userTranscript: string, sessionId?: string, language?: string): Promise<VoiceTurnResponse> => {
+  voiceTurn: async (userTranscript: string, sessionId?: string, language?: string, requestId?: string): Promise<VoiceTurnResponse> => {
     const res = await fetch(`${API_BASE}/voice/turn`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        request_id: requestId,
         user_transcript: userTranscript,
         session_id: sessionId,
         preferred_language: language || 'Hinglish',
       }),
     });
-    if (!res.ok) throw new Error('Failed to process voice turn');
+    if (!res.ok) return voiceError(res);
     return res.json();
   },
 
-  voiceConfirm: async (sessionId: string, confirmed: boolean, overrides?: Record<string, any>): Promise<VoiceTurnResponse> => {
+  voiceConfirm: async (sessionId: string, confirmed: boolean, overrides?: Record<string, any>, requestId?: string): Promise<VoiceTurnResponse> => {
     const res = await fetch(`${API_BASE}/voice/confirm`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         session_id: sessionId,
+        request_id: requestId,
         confirmed,
         overrides,
       }),
     });
-    if (!res.ok) throw new Error('Failed to process voice confirmation');
+    if (!res.ok) return voiceError(res);
     return res.json();
   },
 

@@ -124,14 +124,14 @@ export const FinancePage: React.FC = () => {
         <div className="flex items-center space-x-2">
           <button
             onClick={() => setShowExpenseModal(true)}
-            className="flex items-center space-x-1.5 px-4 py-2.5 rounded-control border border-controlBorder bg-surface hover:bg-surfaceMuted text-xs font-semibold text-textPrimary transition-all"
+            className="flex items-center space-x-1.5 px-4 py-2.5 rounded-control border border-controlBorder bg-surface hover:bg-surfaceMuted text-xs font-semibold text-textPrimary transition-colors"
           >
             <Plus className="w-4 h-4 text-error" />
             <span>Record Expense</span>
           </button>
           <button
             onClick={() => setShowPaymentModal(true)}
-            className="flex items-center space-x-1.5 px-4 py-2.5 rounded-control bg-accent hover:bg-accent-pressed text-onAccent text-xs font-semibold shadow-subtle transition-all active:scale-95"
+            className="flex items-center space-x-1.5 px-4 py-2.5 rounded-control bg-accent hover:bg-accent-pressed text-onAccent text-xs font-semibold shadow-subtle transition-colors active:scale-[0.98]"
           >
             <Plus className="w-4 h-4" />
             <span>Record Payment</span>

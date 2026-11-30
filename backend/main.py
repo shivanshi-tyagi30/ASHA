@@ -1,15 +1,19 @@
 import os
 import io
+import hashlib
+import threading
+import json
 import datetime
 from typing import List, Optional, Dict, Any
 from fastapi import FastAPI, Depends, HTTPException, Query, Response, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, desc
+from sqlalchemy import or_, desc, inspect
 
 from database import engine, Base, get_db
 from models import (
+    VoiceRequestReceipt,
     Customer,
     CustomerMeasurement,
     CustomerPreference,
@@ -76,10 +80,12 @@ from analytics_engine import (
 from excel_export import create_excel_report
 from seed_data import seed_database, reset_database
 
-# Create all tables on startup
+# Seed only a new database. Restarting after an explicit data clear must not
+# silently recreate fictional business records. Demo reset remains explicit.
+_new_database = not inspect(engine).has_table("customers")
 Base.metadata.create_all(bind=engine)
-# Ensure seed data is initialized
-seed_database()
+if _new_database:
+    seed_database()
 
 app = FastAPI(
     title="Asha — Multilingual Voice-First Platform API",
@@ -108,35 +114,58 @@ def health_check():
 
 
 # ---------------- VOICE ASSISTANT ENDPOINTS ----------------
+# The supported demo is one process/one user. Serialize voice commands so two
+# overlapping clicks cannot execute the same request before its receipt exists.
+_voice_request_lock = threading.Lock()
+
+
+def replay_voice_request(req, operation, db, execute):
+    with _voice_request_lock:
+        return _execute_voice_request(req, operation, db, execute)
+
+
+def _execute_voice_request(req, operation, db, execute):
+    fingerprint = hashlib.sha256((operation + req.model_dump_json()).encode()).hexdigest()
+    if req.request_id:
+        receipt = db.get(VoiceRequestReceipt, req.request_id)
+        if receipt:
+            if receipt.fingerprint != fingerprint:
+                raise HTTPException(409, "Request ID already used for a different action")
+            return VoiceTurnResponse.model_validate_json(receipt.response_json)
+    response = execute()
+    if req.request_id and response.state != "error":
+        db.add(VoiceRequestReceipt(request_id=req.request_id, fingerprint=fingerprint,
+                                   response_json=response.model_dump_json()))
+        db.commit()
+    return response
+
+
 @app.post("/api/voice/turn", response_model=VoiceTurnResponse)
 def handle_voice_turn(req: VoiceTurnRequest, db: Session = Depends(get_db)):
     engine_inst = ConversationalEngine(db)
-    return engine_inst.process_turn(
-        raw_transcript=req.user_transcript,
-        session_id=req.session_id,
+    return replay_voice_request(req, "turn", db, lambda: engine_inst.process_turn(
+        raw_transcript=req.user_transcript, session_id=req.session_id,
         language=req.preferred_language or "Hinglish",
-    )
+    ))
 
 
 @app.post("/api/voice/confirm", response_model=VoiceTurnResponse)
 def handle_voice_confirm(req: VoiceConfirmRequest, db: Session = Depends(get_db)):
-    engine_inst = ConversationalEngine(db)
-    if not req.confirmed:
-        # Cancel action
-        session = engine_inst.get_or_create_session(req.session_id)
-        session.pending_intent = None
-        session.extracted_fields_json = "{}"
-        session.confirmation_status = "cancelled"
-        db.commit()
-        return VoiceTurnResponse(
-            session_id=req.session_id,
-            display_text="Action cancel kar diya gaya hai.",
-            speech_text="Action cancel kar diya gaya hai.",
-            detected_intent="cancel",
-            confidence=1.0,
-            state="ready",
-        )
-    return engine_inst.confirm_and_execute(req.session_id, overrides=req.overrides)
+    def execute():
+        engine_inst = ConversationalEngine(db)
+        if not req.confirmed:
+            session = engine_inst.get_or_create_session(req.session_id)
+            session.pending_intent = None
+            session.extracted_fields_json = "{}"
+            session.confirmation_status = "cancelled"
+            db.commit()
+            return VoiceTurnResponse(
+                session_id=req.session_id, display_text="Action cancel kar diya gaya hai.",
+                speech_text="Action cancel kar diya gaya hai.", detected_intent="cancel",
+                state="ready",
+            )
+        return engine_inst.confirm_and_execute(req.session_id, overrides=req.overrides)
+    return replay_voice_request(req, "confirm", db, execute)
 
 
 @app.post("/api/voice/transcribe")
@@ -170,8 +199,10 @@ async def transcribe_audio_file(
             transcript = ""
 
         return {"transcript": transcript.strip(), "status": "success" if transcript.strip() else "no_speech"}
-    except Exception as e:
-        return {"transcript": "", "status": "error", "message": str(e)}
+    except ImportError:
+        raise HTTPException(503, "Server transcription unavailable. Use browser dictation or typing.")
+    except Exception:
+        raise HTTPException(422, "Audio could not be transcribed. Use a valid WAV file or type your message.")
 
 
 # ---------------- DASHBOARD SUMMARY ----------------
@@ -258,6 +289,8 @@ def get_order_by_id(order_id: int, db: Session = Depends(get_db)):
 
 @app.post("/api/orders", response_model=OrderResponse)
 def create_order(req: OrderCreate, db: Session = Depends(get_db)):
+    if req.advance_payment_rupees > req.total_amount_rupees:
+        raise HTTPException(422, "Advance cannot exceed the agreed total")
     # Check idempotency
     if req.idempotency_key:
         existing = db.query(Order).filter(Order.idempotency_key == req.idempotency_key).first()
@@ -548,11 +581,28 @@ def get_finance_summary(db: Session = Depends(get_db)):
 
 @app.post("/api/finance/payments", response_model=PaymentResponse)
 def record_payment(req: PaymentCreate, db: Session = Depends(get_db)):
+    if req.idempotency_key:
+        existing = db.query(Payment).filter(Payment.idempotency_key == req.idempotency_key).first()
+        if existing:
+            if existing.customer_id != req.customer_id or existing.order_id != req.order_id or existing.amount_paise != rupees_to_paise(req.amount_rupees):
+                raise HTTPException(409, "Payment key already used with different details")
+            return PaymentResponse(id=existing.id, order_id=existing.order_id, customer_id=existing.customer_id,
+                amount_rupees=paise_to_rupees(existing.amount_paise), payment_method=existing.payment_method,
+                payment_date=existing.payment_date, notes=existing.notes)
+    if not db.get(Customer, req.customer_id):
+        raise HTTPException(404, "Customer not found")
     pay_paise = rupees_to_paise(req.amount_rupees)
-    order = db.query(Order).filter(Order.id == req.order_id).first() if req.order_id else None
-
+    if pay_paise <= 0:
+        raise HTTPException(422, "Payment must be positive")
+    order = db.get(Order, req.order_id) if req.order_id else None
+    if req.order_id and not order:
+        raise HTTPException(404, "Order not found")
     if order:
-        order.remaining_dues_paise = max(0, order.remaining_dues_paise - pay_paise)
+        if order.customer_id != req.customer_id or order.status == "cancelled":
+            raise HTTPException(422, "Payment does not match an active customer order")
+        if pay_paise > order.remaining_dues_paise:
+            raise HTTPException(422, "Payment cannot exceed remaining dues")
+        order.remaining_dues_paise -= pay_paise
 
     payment = Payment(
         customer_id=req.customer_id,

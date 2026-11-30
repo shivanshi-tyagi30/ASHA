@@ -17,6 +17,7 @@ import {
   Download,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { clearDraftStorage } from '../services/draftStorage';
 import { BusinessProfile } from '../types';
 
 export const SettingsPage: React.FC = () => {
@@ -65,6 +66,7 @@ export const SettingsPage: React.FC = () => {
     if (!window.confirm('Reset database to clean 6-month demo dataset with Neha Sharma, Neha Verma, etc.?')) return;
     try {
       await api.resetDemoData();
+      clearDraftStorage();
       alert('Demo data reset successfully!');
       loadSettings();
     } catch (err: any) {
@@ -79,6 +81,7 @@ export const SettingsPage: React.FC = () => {
     }
     try {
       await api.clearAllData();
+      clearDraftStorage();
       setShowClearModal(false);
       setClearInput('');
       alert('All business data has been permanently cleared.');
@@ -230,7 +233,7 @@ export const SettingsPage: React.FC = () => {
           <button
             type="submit"
             disabled={saving}
-            className="flex items-center space-x-2 px-6 py-3 rounded-control bg-accent hover:bg-accent-pressed text-onAccent font-semibold text-sm shadow-subtle transition-all active:scale-95"
+            className="flex items-center space-x-2 px-6 py-3 rounded-control bg-accent hover:bg-accent-pressed text-onAccent font-semibold text-sm shadow-subtle transition-colors active:scale-[0.98]"
           >
             <Save className="w-4 h-4" />
             <span>{saving ? 'Saving...' : 'Save Configuration'}</span>
@@ -252,7 +255,7 @@ export const SettingsPage: React.FC = () => {
 
         <button
           onClick={handleDownloadExcel}
-          className="flex items-center space-x-2 px-6 py-3.5 bg-success hover:bg-success/90 text-onAccent rounded-control text-sm font-semibold shadow-subtle transition-all active:scale-95"
+          className="flex items-center space-x-2 px-6 py-3.5 bg-success hover:bg-success/90 text-onAccent rounded-control text-sm font-semibold shadow-subtle transition-colors active:scale-[0.98]"
         >
           <Download className="w-4 h-4" />
           <span>Download Complete Business Excel Report (.xlsx)</span>
@@ -272,7 +275,7 @@ export const SettingsPage: React.FC = () => {
         <div className="flex flex-wrap gap-3">
           <button
             onClick={handleResetDemoData}
-            className="flex items-center space-x-2 px-5 py-2.5 rounded-control border border-accent bg-accent-subtle text-accent text-xs font-semibold hover:bg-accent hover:text-onAccent transition-all"
+            className="flex items-center space-x-2 px-5 py-2.5 rounded-control border border-accent bg-accent-subtle text-accent text-xs font-semibold hover:bg-accent hover:text-onAccent transition-colors"
           >
             <RotateCcw className="w-4 h-4" />
             <span>Reset to Clean 6-Month Demo Data</span>
@@ -280,7 +283,7 @@ export const SettingsPage: React.FC = () => {
 
           <button
             onClick={() => setShowClearModal(true)}
-            className="flex items-center space-x-2 px-5 py-2.5 rounded-control border border-error/40 text-error hover:bg-error-subtle text-xs font-semibold transition-all"
+            className="flex items-center space-x-2 px-5 py-2.5 rounded-control border border-error/40 text-error hover:bg-error-subtle text-xs font-semibold transition-colors"
           >
             <Trash2 className="w-4 h-4" />
             <span>Clear All Records</span>

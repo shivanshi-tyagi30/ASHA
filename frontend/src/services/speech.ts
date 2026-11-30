@@ -209,8 +209,8 @@ export const speechService = {
   },
 
   // Spoken audio feedback using Web Speech API synthesis
-  speak: (text: string, rate: number = 1.0, onEndCallback?: () => void) => {
-    if (!('speechSynthesis' in window)) return;
+  speak: (text: string, rate: number = 1.0, onEndCallback?: () => void, language: string = 'en-IN') => {
+    if (!('speechSynthesis' in window)) { onEndCallback?.(); return; }
 
     window.speechSynthesis.cancel(); // Stop any currently playing audio
 
@@ -223,10 +223,11 @@ export const speechService = {
     const utterance = new SpeechSynthesisUtterance(cleanText);
     utterance.rate = rate || 1.0;
     utterance.pitch = 1.0;
+    utterance.lang = language;
 
     const voices = window.speechSynthesis.getVoices();
     const preferredVoice = voices.find((v) =>
-      v.lang.includes('hi-IN') || v.lang.includes('en-IN') || v.name.includes('India')
+      v.lang === language
     );
     if (preferredVoice) {
       utterance.voice = preferredVoice;

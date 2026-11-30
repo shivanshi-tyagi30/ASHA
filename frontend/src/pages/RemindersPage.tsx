@@ -111,7 +111,7 @@ export const RemindersPage: React.FC = () => {
 
         <button
           onClick={() => setShowModal(true)}
-          className="flex items-center space-x-2 bg-accent hover:bg-accent-pressed text-onAccent px-5 py-3 rounded-control text-sm font-semibold shadow-subtle transition-all active:scale-95"
+          className="flex items-center space-x-2 bg-accent hover:bg-accent-pressed text-onAccent px-5 py-3 rounded-control text-sm font-semibold shadow-subtle transition-colors active:scale-[0.98]"
         >
           <Plus className="w-4 h-4" />
           <span>Add Custom Reminder</span>
@@ -169,7 +169,7 @@ export const RemindersPage: React.FC = () => {
             return (
               <div
                 key={rem.id}
-                className={`bg-surface rounded-card p-5 border shadow-subtle flex flex-col md:flex-row md:items-center justify-between gap-4 transition-all ${
+                className={`bg-surface rounded-card p-5 border shadow-subtle flex flex-col md:flex-row md:items-center justify-between gap-4 transition-colors ${
                   rem.status === 'completed' ? 'opacity-60 bg-surfaceMuted/50' : 'hover:border-accent/40'
                 }`}
               >
@@ -217,7 +217,7 @@ export const RemindersPage: React.FC = () => {
                   {rem.draft_whatsapp_text && (
                     <button
                       onClick={() => handleCopyText(rem.draft_whatsapp_text!, rem.id)}
-                      className="flex items-center space-x-1.5 px-3 py-2 rounded-control bg-surface border border-controlBorder text-textPrimary hover:bg-surfaceMuted text-xs font-semibold transition-all"
+                      className="flex items-center space-x-1.5 px-3 py-2 rounded-control bg-surface border border-controlBorder text-textPrimary hover:bg-surfaceMuted text-xs font-semibold transition-colors"
                     >
                       {copiedId === rem.id ? (
                         <>
@@ -236,7 +236,7 @@ export const RemindersPage: React.FC = () => {
                   {rem.status !== 'completed' ? (
                     <button
                       onClick={() => handleUpdateStatus(rem.id, 'completed')}
-                      className="flex items-center space-x-1 px-3 py-2 rounded-control bg-accent hover:bg-accent-pressed text-onAccent text-xs font-semibold shadow-subtle transition-all"
+                      className="flex items-center space-x-1 px-3 py-2 rounded-control bg-accent hover:bg-accent-pressed text-onAccent text-xs font-semibold shadow-subtle transition-colors"
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       <span>Mark Done</span>
