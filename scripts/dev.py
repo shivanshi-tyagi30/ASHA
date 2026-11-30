@@ -23,6 +23,9 @@ def run(command: list[str], cwd: Path = ROOT) -> None:
 
 def require_free_port(port: int) -> None:
     with socket.socket() as listener:
+        if os.name != 'nt':
+            # Recently closed TCP connections must not block an immediate restart.
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             listener.bind(('127.0.0.1', port))
         except OSError as error:
