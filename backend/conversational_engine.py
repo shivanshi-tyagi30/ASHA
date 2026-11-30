@@ -350,31 +350,54 @@ class ConversationalEngine:
     def _extract_customer(self, transcript: str) -> Tuple[Optional[Customer], Optional[str], List[Customer]]:
         """Dynamically extracts customer from DB or parses new customer name from transcript."""
         transcript_lower = transcript.lower()
-
-        # 1. Search all customers in DB
         customers = self.db.query(Customer).all()
-        matched = []
+
+        # 1. Exact full name match in DB (e.g. "Neha Sharma", "Sunita Mehta")
+        for c in customers:
+            full_name = c.name.lower()
+            if re.search(r"\b" + re.escape(full_name) + r"\b", transcript_lower):
+                return c, None, []
+
+        # 2. Extract name with connector particle: "<Name> [ka|ki|ke|ga|da|ko|ne|se]"
+        # Check for 2-word name first ("Neha Aggrawal ka", "Sunita Gupta ki")
+        match_p2 = re.search(r"\b([A-Za-z]{2,25}\s+[A-Za-z]{2,25})\s+(?:ka|ki|ke|ga|da|ko|ne|se)\b", transcript, flags=re.IGNORECASE)
+        if match_p2:
+            cand_full = match_p2.group(1).title()
+            words = cand_full.split()
+            if words[0].lower() not in STOPWORDS_NOT_NAMES and words[1].lower() not in STOPWORDS_NOT_NAMES:
+                for c in customers:
+                    if c.name.lower() == cand_full.lower():
+                        return c, None, []
+                # It is a distinct, explicit new 2-word customer name!
+                return None, cand_full, []
+
+        # Check for 1-word name ("Neha ka", "Sunita ka")
+        match_p1 = re.search(r"\b([A-Za-z]{2,25})\s+(?:ka|ki|ke|ga|da|ko|ne|se)\b", transcript, flags=re.IGNORECASE)
+        if match_p1:
+            cand_first = match_p1.group(1).title()
+            if cand_first.lower() not in STOPWORDS_NOT_NAMES:
+                matched = [c for c in customers if c.name.split()[0].lower() == cand_first.lower()]
+                if len(matched) > 1:
+                    return None, None, matched
+                elif len(matched) == 1:
+                    return matched[0], None, []
+                else:
+                    return None, cand_first, []
+
+        # 3. Check first name matches across DB if no connector was found
+        matched_by_first = []
         for c in customers:
             first_name = c.name.split()[0].lower()
-            full_name = c.name.lower()
-            if re.search(r"\b" + re.escape(first_name) + r"\b", transcript_lower) or re.search(r"\b" + re.escape(full_name) + r"\b", transcript_lower):
-                matched.append(c)
+            if re.search(r"\b" + re.escape(first_name) + r"\b", transcript_lower):
+                if c not in matched_by_first:
+                    matched_by_first.append(c)
 
-        if len(matched) > 1:
-            # Ambiguity (e.g. Neha Sharma vs Neha Verma)
-            return None, None, matched
+        if len(matched_by_first) > 1:
+            return None, None, matched_by_first
+        elif len(matched_by_first) == 1:
+            return matched_by_first[0], None, []
 
-        if len(matched) == 1:
-            return matched[0], None, []
-
-        # 2. Extract name from sentence with particle: "<name> [ka|ki|ke|ga|da|ko|ne|se]"
-        match_p = re.search(r"\b([A-Za-z]{2,25})\s+(?:ka|ki|ke|ga|da|ko|ne|se)\b", transcript, flags=re.IGNORECASE)
-        if match_p:
-            cand = match_p.group(1).title()
-            if cand.lower() not in STOPWORDS_NOT_NAMES:
-                return None, cand, []
-
-        # 3. Extract any valid proper noun token
+        # 4. Fallback - Extract any standalone proper noun token that is not a tailoring word
         tokens = re.findall(r"\b[A-Za-z]{2,25}\b", transcript)
         for tok in tokens:
             t_low = tok.lower()
@@ -454,27 +477,35 @@ class ConversationalEngine:
         # 1. First priority: number directly AFTER advance word (e.g. "advance 100", "jama 200")
         adv_after = re.search(r"\b(?:advance|adv|jama|peshgi|token)\s*(?:ke|diye|mila|mile|hai)?\s*(?:₹|\brs\.?|\binr)?\s*(\d+)\b", t_low)
         # 2. Second priority: number directly BEFORE advance word (e.g. "300 advance", "300 jama")
-        adv_before = re.search(r"(\d+)\s*(?:rupaye|rs)?\s*(?:advance|adv|jama|peshgi|token|de diye|de diya)\b", t_low)
+        adv_before = re.search(r"(\d+)\s*(?:rupaye|rs)?\s*(?:advance|adv|jama|peshgi|token|de diye|de diya|mila|mile)\b", t_low)
 
+        has_explicit_advance = False
         if adv_after:
             advance_amount = int(adv_after.group(1))
+            has_explicit_advance = True
         elif adv_before:
             advance_amount = int(adv_before.group(1))
+            has_explicit_advance = True
 
-        if len(amounts) >= 2:
-            if advance_amount > 0:
-                other_amounts = [a for a in amounts if a != advance_amount]
-                total_amount = max(other_amounts) if other_amounts else advance_amount
+        if has_explicit_advance:
+            other_amounts = [a for a in amounts if a != advance_amount]
+            if other_amounts:
+                total_amount = max(other_amounts)
             else:
-                total_amount = max(amounts)
-                advance_amount = min(amounts)
-        elif len(amounts) == 1:
-            if advance_amount > 0 and advance_amount == amounts[0]:
                 total_amount = advance_amount
                 advance_amount = 0
+        else:
+            # STRICT RULE: NEVER assume advance if no advance keyword was spoken!
+            advance_amount = 0
+
+            # Check if user mentioned alternative prices / range: e.g. "450 ya 500", "450 to 500"
+            range_match = re.search(r"(\d+)\s*(?:ya|or|se|to)\s*(\d+)", t_low)
+            if range_match:
+                total_amount = int(range_match.group(1))
+            elif len(amounts) >= 2:
+                total_amount = max(amounts)
             else:
                 total_amount = amounts[0]
-                advance_amount = 0
 
         # In commerce, total order amount cannot be smaller than advance paid
         if advance_amount > total_amount:
@@ -585,7 +616,11 @@ class ConversationalEngine:
         # Disambiguation check (e.g. Neha Sharma vs Neha Verma)
         if len(matched_customers) > 1:
             session.pending_intent = "create_order_pending_customer"
-            session.extracted_fields_json = json.dumps({"raw_transcript": transcript})
+            session.extracted_fields_json = json.dumps({
+                "raw_transcript": transcript,
+                "candidate_ids": [c.id for c in matched_customers],
+                "candidate_names": [c.name for c in matched_customers],
+            })
             session.confirmation_status = "awaiting_clarification"
             self.db.commit()
 
@@ -671,30 +706,59 @@ class ConversationalEngine:
                 cust = self.db.query(Customer).filter(Customer.id == data.get("customer_id")).first() if data.get("customer_id") else None
                 return self._build_order_draft(session, cust, combined, customer_name_override=data.get("customer_name"))
 
-        # 2. Handling customer disambiguation (e.g. Neha Sharma vs Neha Verma)
+        # 2. Handling customer disambiguation (e.g. Neha Sharma vs Neha Verma vs Neha Aggrawal)
         raw_transcript = data.get("raw_transcript", "")
-        combined = f"{raw_transcript} {transcript}".strip()
+        cand_ids = data.get("candidate_ids", [])
+        t_clean = transcript.strip().lower()
 
-        customer = None
+        # Step 2a: Check if user picked one of the ambiguous candidates (by full name or candidate surname)
+        chosen_customer = None
         for c in self.db.query(Customer).all():
-            if c.name.lower() in transcript.lower() or c.name.split()[0].lower() in transcript.lower():
-                customer = c
+            full_name = c.name.lower()
+            surname = c.name.split()[-1].lower() if len(c.name.split()) > 1 else ""
+            if re.search(r"\b" + re.escape(full_name) + r"\b", t_clean):
+                chosen_customer = c
+                break
+            if surname and re.search(r"\b" + re.escape(surname) + r"\b", t_clean):
+                chosen_customer = c
                 break
 
-        if not customer:
+        # Step 2b: If user did NOT pick an existing candidate, but gave a new name (e.g. "Neha Aggrawal", "Aggrawal", "Pooja")
+        if not chosen_customer:
+            clean_ans = re.sub(r"\b(nahi|nayi|naye|new|naam|wali|wala|wale|rakho|hogi|hoga|hai|hain|yeh|ye|woh|dusri|teesri)\b", "", t_clean, flags=re.IGNORECASE).strip()
+            tokens = [tok for tok in clean_ans.split() if tok.lower() not in STOPWORDS_NOT_NAMES]
+            if tokens:
+                if len(tokens) == 1:
+                    base_name = data.get("candidate_names", [""])[0].split()[0] if data.get("candidate_names") else ""
+                    new_cust_name = f"{base_name} {tokens[0].title()}".strip() if base_name else tokens[0].title()
+                else:
+                    new_cust_name = " ".join(tokens).title()
+
+                existing_cust = self.db.query(Customer).filter(Customer.name.ilike(new_cust_name)).first()
+                if existing_cust:
+                    chosen_customer = existing_cust
+                else:
+                    chosen_customer = Customer(name=new_cust_name, is_repeat=False)
+                    self.db.add(chosen_customer)
+                    self.db.flush()
+
+        if not chosen_customer:
             return VoiceTurnResponse(
                 session_id=session.id,
-                display_text="Kripya pura naam batayein jaise: **Neha Sharma** ya **Neha Verma**.",
-                speech_text="Kripya pura naam batayein, Neha Sharma ya Neha Verma?",
+                display_text="Kripya customer ka naam batayein jaise: **Neha Sharma**, **Neha Verma**, ya naya naam.",
+                speech_text="Kripya customer ka naam batayein, Neha Sharma, Neha Verma, ya naya naam?",
                 detected_intent="disambiguate_customer",
                 confidence=0.8,
                 state="awaiting_clarification",
-                suggested_quick_replies=["Neha Sharma", "Neha Verma"],
+                suggested_quick_replies=data.get("candidate_names", ["Neha Sharma", "Neha Verma"]),
             )
 
         session.confirmation_status = "idle"
         session.pending_intent = None
-        return self._build_order_draft(session, customer, combined)
+        self.db.commit()
+
+        # Build order draft using the chosen customer and the original order transcript
+        return self._build_order_draft(session, chosen_customer, raw_transcript, customer_name_override=chosen_customer.name)
 
     def _build_order_draft(self, session: ConversationSession, customer: Optional[Customer], transcript: str, customer_name_override: Optional[str] = None) -> VoiceTurnResponse:
         garment, specs = self._extract_garment_and_specs(transcript, customer)

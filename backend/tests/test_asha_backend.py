@@ -60,6 +60,33 @@ def test_customer_disambiguation():
     assert "Neha Sharma" in data2["display_text"]
 
 
+def test_neha_aggrawal_new_customer_and_zero_advance():
+    # 1. User says "neha ka gala 450 ya 500"
+    res1 = client.post("/api/voice/turn", json={
+        "user_transcript": "neha ka gala 450 ya 500",
+    })
+    assert res1.status_code == 200
+    data1 = res1.json()
+    assert data1["detected_intent"] == "disambiguate_customer"
+    session_id = data1["session_id"]
+
+    # 2. User clarifies with NEW customer name "neha aggrawal"
+    res2 = client.post("/api/voice/turn", json={
+        "session_id": session_id,
+        "user_transcript": "neha aggrawal",
+    })
+    assert res2.status_code == 200
+    data2 = res2.json()
+    assert data2["state"] == "awaiting_confirmation"
+    assert "Neha Aggrawal" in data2["display_text"]
+    preview = data2["structured_preview"]
+    assert preview["customer_name"] == "Neha Aggrawal"
+    # Total amount must be 450, advance must be 0 (no advance keyword was spoken!), dues 450
+    assert preview["total_amount_rupees"] == 450
+    assert preview["advance_payment_rupees"] == 0
+    assert preview["remaining_dues_rupees"] == 450
+
+
 def test_verbal_correction_and_cancellation():
     # 1. Start an order
     res = client.post("/api/voice/turn", json={
