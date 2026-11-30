@@ -83,6 +83,9 @@ ASHA/
 
 ## 3. Quickstart & Installation
 
+For a single-command local setup on Windows, macOS, or Linux, see [LOCAL_DEVELOPMENT.md](LOCAL_DEVELOPMENT.md): `python scripts/dev.py --setup`.
+
+
 ### Prerequisites
 - Python 3.10+ (tested with Python 3.13)
 - Node.js 20.19+ or 22.12+ and npm (Vite requirement; tested here with Node v24)

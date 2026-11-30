@@ -43,3 +43,7 @@ Thumbs.db
 *.swo
 .vscode/
 .idea/
+
+# Local development environment and demo data
+.venv/
+.local/
