@@ -591,3 +591,42 @@ def test_small_and_fractional_amounts_are_not_confused_with_hours():
     assert total == 850.25
     assert advance == 100.25
     assert dues == 750
+
+
+def test_order_advisor_underpricing_and_capacity_warnings():
+    import datetime
+    # 1. Underpriced test: Suit for Rs. 200 (way below historical average of Rs. 850 and target Rs. 200/hr)
+    res_under = client.post('/api/analytics/order-advisor', json={
+        'garment_type': 'Suit',
+        'total_amount_rupees': 200.0,
+        'material_expense_rupees': 50.0,
+        'delivery_date': '2026-12-10T00:00:00Z',
+    })
+    assert res_under.status_code == 200
+    data_under = res_under.json()
+    assert data_under['pricing']['is_underpriced'] is True
+    assert data_under['pricing']['status'] == 'underpriced'
+    assert 'Too cheap' in data_under['pricing']['title'] or 'दाम बहुत कम' in data_under['pricing']['title_hi']
+    assert data_under['pricing']['recommended_price_rupees'] > 200
+
+    # 2. Profitable test: Lehenga for Rs. 4000
+    res_profit = client.post('/api/analytics/order-advisor', json={
+        'garment_type': 'Lehenga',
+        'total_amount_rupees': 4000.0,
+        'material_expense_rupees': 500.0,
+        'delivery_date': '2026-12-25T00:00:00Z',
+    })
+    assert res_profit.status_code == 200
+    data_profit = res_profit.json()
+    assert data_profit['pricing']['status'] == 'profitable'
+    assert data_profit['pricing']['is_underpriced'] is False
+
+    # 3. Capacity overload test: Order due immediately with 0 time
+    res_overload = client.post('/api/analytics/order-advisor', json={
+        'garment_type': 'Suit',
+        'total_amount_rupees': 850.0,
+        'delivery_date': datetime.datetime.utcnow().isoformat(),
+    })
+    assert res_overload.status_code == 200
+    data_overload = res_overload.json()
+    assert data_overload['capacity']['status'] in ['overbooked', 'tight']

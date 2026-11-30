@@ -16,6 +16,7 @@ import {
   RetentionMetrics,
   VoiceTurnResponse,
   DailyBriefing,
+  OrderAdvisorResponse,
 } from '../types';
 // Use Vite's proxy in development and the same-origin /api route in staging.
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
@@ -274,6 +275,21 @@ export const api = {
       }),
     });
     if (!res.ok) throw new Error('Failed to run what-if simulation');
+    return res.json();
+  },
+
+  getOrderAdvisor: async (data: {
+    garment_type: string;
+    total_amount_rupees: number;
+    material_expense_rupees: number;
+    delivery_date?: string;
+  }): Promise<OrderAdvisorResponse> => {
+    const res = await fetch(`${API_BASE}/analytics/order-advisor`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+    if (!res.ok) throw new Error('Failed to fetch order advice');
     return res.json();
   },
 

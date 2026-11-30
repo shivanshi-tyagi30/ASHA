@@ -18,11 +18,13 @@ import {
   Truck,
   Phone,
   ArrowRight,
+  Sparkles,
+  TrendingUp,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useLanguage, words } from '../services/preferences';
 import { useDialog } from '../components/useDialog';
-import { Order, Customer } from '../types';
+import { Order, Customer, OrderAdvisorResponse, UnderpricingAlert } from '../types';
 
 export const OrdersPage: React.FC = () => {
   const [language] = useLanguage();
@@ -78,6 +80,11 @@ export const OrdersPage: React.FC = () => {
   const [cancelReason, setCancelReason] = useState('Customer request');
   const [cancelRefund, setCancelRefund] = useState(0);
 
+  // Smart Business Advisor states
+  const [orderAdvice, setOrderAdvice] = useState<OrderAdvisorResponse | null>(null);
+  const [loadingAdvice, setLoadingAdvice] = useState(false);
+  const [underpricingAlerts, setUnderpricingAlerts] = useState<UnderpricingAlert[]>([]);
+
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   useDialog(
@@ -107,15 +114,60 @@ export const OrdersPage: React.FC = () => {
     loadData();
   }, [statusFilter, searchQuery]);
 
+  // Real-time debounced Business Advisor for Create / Edit modals
+  useEffect(() => {
+    if (!showCreateModal && !showEditModal) {
+      setOrderAdvice(null);
+      return;
+    }
+
+    const currentGarment = showCreateModal ? formData.garment_type : editFormData.garment_type;
+    const currentPrice = showCreateModal ? formData.total_amount_rupees : editFormData.total_amount_rupees;
+    const currentMat = showCreateModal ? formData.material_expense_rupees : editFormData.material_expense_rupees;
+    const currentDeliv = showCreateModal ? formData.delivery_date : editFormData.delivery_date;
+
+    const timer = setTimeout(async () => {
+      try {
+        setLoadingAdvice(true);
+        const advice = await api.getOrderAdvisor({
+          garment_type: currentGarment,
+          total_amount_rupees: Number(currentPrice) || 0,
+          material_expense_rupees: Number(currentMat) || 0,
+          delivery_date: currentDeliv ? new Date(currentDeliv).toISOString() : undefined,
+        });
+        setOrderAdvice(advice);
+      } catch (e) {
+        console.error('Advisor error:', e);
+      } finally {
+        setLoadingAdvice(false);
+      }
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [
+    showCreateModal,
+    showEditModal,
+    formData.garment_type,
+    formData.total_amount_rupees,
+    formData.material_expense_rupees,
+    formData.delivery_date,
+    editFormData.garment_type,
+    editFormData.total_amount_rupees,
+    editFormData.material_expense_rupees,
+    editFormData.delivery_date,
+  ]);
+
   const loadData = async () => {
     try {
       setLoading(true);
-      const [ordersData, customersData] = await Promise.all([
+      const [ordersData, customersData, underpricingData] = await Promise.all([
         api.getOrders(statusFilter, undefined, searchQuery),
         api.getCustomers(),
+        api.getUnderpricingAlerts().catch(() => [] as UnderpricingAlert[]),
       ]);
       setOrders(ordersData);
       setCustomers(customersData);
+      setUnderpricingAlerts(underpricingData);
       if (customersData.length > 0 && formData.customer_id === 0) {
         setFormData((prev) => ({ ...prev, customer_id: customersData[0].id }));
       }
@@ -344,6 +396,78 @@ export const OrdersPage: React.FC = () => {
           <span>{t('New order', 'नया काम', 'Naya kaam')}</span>
         </button>
       </div>
+
+      {/* Asha Business Intelligence Bar */}
+      {(() => {
+        const activeCount = orders.filter((o) => o.status === 'pending' || o.status === 'in_progress').length;
+        const topAlert = underpricingAlerts.length > 0 ? underpricingAlerts[0] : null;
+
+        return (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {/* Workload Status Card */}
+            <div className="bg-surface rounded-card p-4 border border-borderSubtle shadow-subtle flex items-start gap-3">
+              <div className="p-2.5 rounded-control bg-accent/10 text-accent shrink-0">
+                <Clock className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-textPrimary text-sm">
+                    {t('Workload & Capacity', 'काम का बोझ व समय', 'Workload & Capacity')}
+                  </h3>
+                  <span
+                    className={`text-[11px] font-bold px-2 py-0.5 rounded-chip ${
+                      activeCount >= 5
+                        ? 'bg-amber-100 text-amber-800'
+                        : 'bg-emerald-100 text-emerald-800'
+                    }`}
+                  >
+                    {activeCount >= 5
+                      ? t('Busy Schedule', 'काफी काम पेंडिंग', 'Busy Schedule')
+                      : t('Manageable', 'समय उपलब्ध है', 'Manageable')}
+                  </span>
+                </div>
+                <p className="text-xs text-textSecondary mt-1">
+                  {t(
+                    `You have ${activeCount} active orders in your queue. Asha checks delivery feasibilities whenever you take on new orders.`,
+                    `आपकी कतार में ${activeCount} सक्रिय काम हैं। नया काम दर्ज करते समय आशा समय और तारीख की जाँच करेगी।`,
+                    `Aapke paas ${activeCount} active orders hain. Naya kaam add karte waqt Asha capacity check karegi.`
+                  )}
+                </p>
+              </div>
+            </div>
+
+            {/* Smart Pricing Intelligence Card */}
+            <div className="bg-surface rounded-card p-4 border border-borderSubtle shadow-subtle flex items-start gap-3">
+              <div className="p-2.5 rounded-control bg-amber-500/10 text-amber-600 shrink-0">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between">
+                  <h3 className="font-bold text-textPrimary text-sm">
+                    {t('Smart Pricing Advisor', 'मुनाफ़ा व दाम सलाहकार', 'Smart Pricing Advisor')}
+                  </h3>
+                  <span className="text-[11px] font-bold px-2 py-0.5 rounded-chip bg-amber-100 text-amber-800">
+                    {t('Live Advice', 'लाइव सलाह', 'Live Advice')}
+                  </span>
+                </div>
+                <p className="text-xs text-textSecondary mt-1">
+                  {topAlert
+                    ? t(
+                        `Tip: ${topAlert.garment_type} orders are yielding ₹${topAlert.shortfall_per_hour_rupees}/hr below target. Consider increasing price by ₹${topAlert.recommended_price_increase_rupees}.`,
+                        `सुझाव: ${topAlert.garment_type} के काम में ₹${topAlert.recommended_price_increase_rupees} दाम बढ़ाने से आपकी कमाई लक्ष्य के बराबर होगी।`,
+                        `Salah: ${topAlert.garment_type} orders par ₹${topAlert.recommended_price_increase_rupees} badhane se hourly earnings target meet hoga.`
+                      )
+                    : t(
+                        'Asha alerts you if an entered price is too cheap or if a requested delivery date will overload your pending schedule.',
+                        'सस्ता दाम या काम के ज़्यादा बोझ पर आशा तुरंत चेतावनी देकर सही सुझाव देगी।',
+                        'Sasta price ya date overload hone par Asha turant beneficial advice degi.'
+                      )}
+                </p>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Filter and Search Bar */}
       <div className="bg-surface rounded-card p-3.5 sm:p-4 border border-borderSubtle shadow-subtle flex flex-col md:flex-row items-center justify-between gap-3">
@@ -874,6 +998,140 @@ export const OrdersPage: React.FC = () => {
                 </div>
               </div>
 
+              {/* Asha Smart Business Advisor Widget */}
+              <div className="bg-background/80 border border-borderSubtle rounded-control p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-accent">
+                    <Sparkles className="w-4 h-4 text-accent animate-pulse" />
+                    <span>{t('Asha Smart Business Advisor', 'आशा स्मार्ट बिज़नेस सलाह', 'Asha Smart Business Advisor')}</span>
+                  </span>
+                  {loadingAdvice && (
+                    <span className="text-[11px] text-textSecondary animate-pulse">
+                      {t('Checking pricing & workload...', 'दाम व समय की जाँच...', 'Checking pricing & workload...')}
+                    </span>
+                  )}
+                </div>
+
+                {orderAdvice && (
+                  <div className="space-y-2 text-xs">
+                    {/* Pricing Advice */}
+                    {orderAdvice.pricing.status === 'underpriced' ? (
+                      <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-control space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-amber-700 flex items-center gap-1.5">
+                            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                            <span>{language === 'Hindi' ? orderAdvice.pricing.title_hi : orderAdvice.pricing.title}</span>
+                          </span>
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-chip bg-amber-200/60 text-amber-800">
+                            {t('Too Cheap / Loss', 'सस्ता / नुकसान', 'Sasti Deal')}
+                          </span>
+                        </div>
+                        <p className="text-textPrimary leading-relaxed">
+                          {language === 'Hindi' ? orderAdvice.pricing.message_hi : orderAdvice.pricing.message}
+                        </p>
+                        <div className="flex items-center justify-between pt-1">
+                          <span className="text-[11px] text-textSecondary">
+                            {t('Recommended price:', 'उचित दाम:', 'Recommended price:')}{' '}
+                            <strong className="text-textPrimary">₹{orderAdvice.pricing.recommended_price_rupees}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormData((prev) => ({
+                                ...prev,
+                                total_amount_rupees: orderAdvice.pricing.recommended_price_rupees,
+                              }));
+                            }}
+                            className="text-xs font-bold px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-control shadow-subtle transition-colors"
+                          >
+                            {t(
+                              `Set to ₹${orderAdvice.pricing.recommended_price_rupees}`,
+                              `₹${orderAdvice.pricing.recommended_price_rupees} तय करें`,
+                              `Set to ₹${orderAdvice.pricing.recommended_price_rupees}`
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    ) : orderAdvice.pricing.status === 'profitable' ? (
+                      <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-control">
+                        <div className="flex items-center gap-1.5 font-bold text-emerald-800">
+                          <TrendingUp className="w-4 h-4 shrink-0 text-emerald-600" />
+                          <span>{language === 'Hindi' ? orderAdvice.pricing.title_hi : orderAdvice.pricing.title}</span>
+                        </div>
+                        <p className="text-textPrimary mt-1 text-[11px]">
+                          {language === 'Hindi' ? orderAdvice.pricing.message_hi : orderAdvice.pricing.message}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="p-2.5 bg-surface border border-borderSubtle rounded-control">
+                        <span className="font-semibold text-textSecondary text-[11px]">
+                          {language === 'Hindi' ? orderAdvice.pricing.message_hi : orderAdvice.pricing.message}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Workload / Capacity Advice */}
+                    {orderAdvice.capacity && (
+                      orderAdvice.capacity.status === 'overbooked' ? (
+                        <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-control space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-red-700 flex items-center gap-1.5">
+                              <Clock className="w-4 h-4 shrink-0 text-red-600" />
+                              <span>{language === 'Hindi' ? orderAdvice.capacity.title_hi : orderAdvice.capacity.title}</span>
+                            </span>
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-chip bg-red-200/60 text-red-800">
+                              {t('Overbooked', 'काम का भारी बोझ', 'Overload')}
+                            </span>
+                          </div>
+                          <p className="text-textPrimary leading-relaxed">
+                            {language === 'Hindi' ? orderAdvice.capacity.message_hi : orderAdvice.capacity.message}
+                          </p>
+                          {orderAdvice.capacity.suggested_date && (
+                            <div className="flex items-center justify-between pt-1">
+                              <span className="text-[11px] text-textSecondary">
+                                {t('Realistic date:', 'सही डिलीवरी तारीख:', 'Realistic date:')}{' '}
+                                <strong className="text-textPrimary">
+                                  {orderAdvice.capacity.suggested_date_display || orderAdvice.capacity.suggested_date}
+                                </strong>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (orderAdvice.capacity.suggested_date) {
+                                    setFormData((prev) => ({
+                                      ...prev,
+                                      delivery_date: orderAdvice.capacity.suggested_date!,
+                                    }));
+                                  }
+                                }}
+                                className="text-xs font-bold px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded-control shadow-subtle transition-colors"
+                              >
+                                {t('Accept Feasible Date', 'यह तारीख चुनें', 'Accept Feasible Date')}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ) : orderAdvice.capacity.status === 'tight' ? (
+                        <div className="p-2.5 bg-warning-subtle/50 border border-warning/30 rounded-control">
+                          <div className="flex items-center gap-1.5 font-bold text-warning">
+                            <Clock className="w-4 h-4 shrink-0" />
+                            <span>{language === 'Hindi' ? orderAdvice.capacity.title_hi : orderAdvice.capacity.title}</span>
+                          </div>
+                          <p className="text-textPrimary mt-1 text-[11px]">
+                            {language === 'Hindi' ? orderAdvice.capacity.message_hi : orderAdvice.capacity.message}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="p-2 bg-emerald-500/10 border border-emerald-500/20 rounded-control flex items-center gap-1.5 text-emerald-800 text-[11px]">
+                          <CheckCircle className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                          <span>{language === 'Hindi' ? orderAdvice.capacity.message_hi : orderAdvice.capacity.message}</span>
+                        </div>
+                      )
+                    )}
+                  </div>
+                )}
+              </div>
+
               <div className="flex items-center justify-end space-x-3 pt-4 border-t border-borderSubtle">
                 <button
                   type="button"
@@ -985,6 +1243,140 @@ export const OrdersPage: React.FC = () => {
                     className="w-full min-h-[48px] bg-surface border border-controlBorder rounded-control px-3 text-sm text-textPrimary"
                   />
                 </div>
+              </div>
+
+              {/* Asha Smart Business Advisor Widget */}
+              <div className="bg-background/80 border border-borderSubtle rounded-control p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-accent">
+                    <Sparkles className="w-4 h-4 text-accent animate-pulse" />
+                    <span>{t('Asha Smart Business Advisor', 'आशा स्मार्ट बिज़नेस सलाह', 'Asha Smart Business Advisor')}</span>
+                  </span>
+                  {loadingAdvice && (
+                    <span className="text-[11px] text-textSecondary animate-pulse">
+                      {t('Checking pricing & workload...', 'दाम व समय की जाँच...', 'Checking pricing & workload...')}
+                    </span>
+                  )}
+                </div>
+
+                {orderAdvice && (
+                  <div className="space-y-2 text-xs">
+                    {/* Pricing Advice */}
+                    {orderAdvice.pricing.status === 'underpriced' ? (
+                      <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-control space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-amber-700 flex items-center gap-1.5">
+                            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                            <span>{language === 'Hindi' ? orderAdvice.pricing.title_hi : orderAdvice.pricing.title}</span>
+                          </span>
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-chip bg-amber-200/60 text-amber-800">
+                            {t('Too Cheap / Loss', 'सस्ता / नुकसान', 'Sasti Deal')}
+                          </span>
+                        </div>
+                        <p className="text-textPrimary leading-relaxed">
+                          {language === 'Hindi' ? orderAdvice.pricing.message_hi : orderAdvice.pricing.message}
+                        </p>
+                        <div className="flex items-center justify-between pt-1">
+                          <span className="text-[11px] text-textSecondary">
+                            {t('Recommended price:', 'उचित दाम:', 'Recommended price:')}{' '}
+                            <strong className="text-textPrimary">₹{orderAdvice.pricing.recommended_price_rupees}</strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditFormData((prev) => ({
+                                ...prev,
+                                total_amount_rupees: orderAdvice.pricing.recommended_price_rupees,
+                              }));
+                            }}
+                            className="text-xs font-bold px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-control shadow-subtle transition-colors"
+                          >
+                            {t(
+                              `Set to ₹${orderAdvice.pricing.recommended_price_rupees}`,
+                              `₹${orderAdvice.pricing.recommended_price_rupees} तय करें`,
+                              `Set to ₹${orderAdvice.pricing.recommended_price_rupees}`
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    ) : orderAdvice.pricing.status === 'profitable' ? (
+                      <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-control">
+                        <div className="flex items-center gap-1.5 font-bold text-emerald-800">
+                          <TrendingUp className="w-4 h-4 shrink-0 text-emerald-600" />
+                          <span>{language === 'Hindi' ? orderAdvice.pricing.title_hi : orderAdvice.pricing.title}</span>
+                        </div>
+                        <p className="text-textPrimary mt-1 text-[11px]">
+                          {language === 'Hindi' ? orderAdvice.pricing.message_hi : orderAdvice.pricing.message}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="p-2.5 bg-surface border border-borderSubtle rounded-control">
+                        <span className="font-semibold text-textSecondary text-[11px]">
+                          {language === 'Hindi' ? orderAdvice.pricing.message_hi : orderAdvice.pricing.message}
+                        </span>
+                      </div>
+                    )}
+
+                    {/* Workload / Capacity Advice */}
+                    {orderAdvice.capacity && (
+                      orderAdvice.capacity.status === 'overbooked' ? (
+                        <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-control space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-red-700 flex items-center gap-1.5">
+                              <Clock className="w-4 h-4 shrink-0 text-red-600" />
+                              <span>{language === 'Hindi' ? orderAdvice.capacity.title_hi : orderAdvice.capacity.title}</span>
+                            </span>
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-chip bg-red-200/60 text-red-800">
+                              {t('Overbooked', 'काम का भारी बोझ', 'Overload')}
+                            </span>
+                          </div>
+                          <p className="text-textPrimary leading-relaxed">
+                            {language === 'Hindi' ? orderAdvice.capacity.message_hi : orderAdvice.capacity.message}
+                          </p>
+                          {orderAdvice.capacity.suggested_date && (
+                            <div className="flex items-center justify-between pt-1">
+                              <span className="text-[11px] text-textSecondary">
+                                {t('Realistic date:', 'सही डिलीवरी तारीख:', 'Realistic date:')}{' '}
+                                <strong className="text-textPrimary">
+                                  {orderAdvice.capacity.suggested_date_display || orderAdvice.capacity.suggested_date}
+                                </strong>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (orderAdvice.capacity.suggested_date) {
+                                    setEditFormData((prev) => ({
+                                      ...prev,
+                                      delivery_date: orderAdvice.capacity.suggested_date!,
+                                    }));
+                                  }
+                                }}
+                                className="text-xs font-bold px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded-control shadow-subtle transition-colors"
+                              >
+                                {t('Accept Feasible Date', 'यह तारीख चुनें', 'Accept Feasible Date')}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ) : orderAdvice.capacity.status === 'tight' ? (
+                        <div className="p-2.5 bg-warning-subtle/50 border border-warning/30 rounded-control">
+                          <div className="flex items-center gap-1.5 font-bold text-warning">
+                            <Clock className="w-4 h-4 shrink-0" />
+                            <span>{language === 'Hindi' ? orderAdvice.capacity.title_hi : orderAdvice.capacity.title}</span>
+                          </div>
+                          <p className="text-textPrimary mt-1 text-[11px]">
+                            {language === 'Hindi' ? orderAdvice.capacity.message_hi : orderAdvice.capacity.message}
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="p-2 bg-emerald-500/10 border border-emerald-500/20 rounded-control flex items-center gap-1.5 text-emerald-800 text-[11px]">
+                          <CheckCircle className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                          <span>{language === 'Hindi' ? orderAdvice.capacity.message_hi : orderAdvice.capacity.message}</span>
+                        </div>
+                      )
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-end space-x-3 pt-4 border-t border-borderSubtle">

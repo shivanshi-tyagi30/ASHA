@@ -924,6 +924,32 @@ class ConversationalEngine:
         )
         if historical_meas:
             disp_text += f"- **Naap (Measurements)**: Bust {historical_meas.get('bust', 36)}\", Waist {historical_meas.get('waist', 30)}\"\n"
+
+        try:
+            from analytics_engine import get_order_advisor
+            advisor = get_order_advisor(
+                self.db,
+                garment_type=garment,
+                total_amount_rupees=float(total_amount or 0),
+                material_expense_rupees=0.0,
+                delivery_date=target_delivery,
+            )
+            payload["pricing_advice"] = advisor.pricing.model_dump()
+            payload["capacity_advice"] = advisor.capacity.model_dump()
+            session.extracted_fields_json = json.dumps(payload)
+            self.db.commit()
+
+            advice_notes = []
+            if advisor.pricing.is_underpriced:
+                advice_notes.append(f"💡 **Salah (Pricing)**: {advisor.pricing.message_hi}")
+            if not advisor.capacity.can_fulfill:
+                advice_notes.append(f"⚠️ **Workload Alert**: {advisor.capacity.message_hi}")
+
+            if advice_notes:
+                disp_text += "\n" + "\n\n".join(advice_notes) + "\n"
+        except Exception:
+            pass
+
         disp_text += f"\n**Save kar doon?** (Boliye: *'Haan'* ya *'Nahi, {total_amount} tha'* ya *'Mat save karo'*)"
 
         date_phrase = f"{day_str} delivery" if has_date else "Standard 4 din baad delivery"

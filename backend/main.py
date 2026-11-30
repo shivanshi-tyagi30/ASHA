@@ -61,6 +61,8 @@ from schemas import (
     RetentionMetricsResponse,
     DailyBriefingResponse,
     DashboardStatsResponse,
+    OrderAdvisorRequest,
+    OrderAdvisorResponse,
     VoiceTurnRequest,
     VoiceTurnResponse,
     VoiceConfirmRequest,
@@ -82,6 +84,7 @@ from analytics_engine import (
     get_daily_briefing,
     get_dashboard_summary,
     get_business_profile,
+    get_order_advisor,
 )
 from excel_export import create_excel_report
 from seed_data import seed_database, reset_database
@@ -780,6 +783,23 @@ def run_what_if(req: WhatIfSimulationRequest, db: Session = Depends(get_db)):
         current_price_rupees=req.current_price_rupees,
         new_price_rupees=req.new_price_rupees,
         historical_monthly_volume=req.historical_monthly_volume,
+    )
+
+
+@app.post("/api/analytics/order-advisor", response_model=OrderAdvisorResponse)
+def get_order_advisor_endpoint(req: OrderAdvisorRequest, db: Session = Depends(get_db)):
+    deliv_dt = None
+    if req.delivery_date:
+        try:
+            deliv_dt = datetime.datetime.fromisoformat(req.delivery_date.replace("Z", "+00:00"))
+        except Exception:
+            deliv_dt = None
+    return get_order_advisor(
+        db,
+        garment_type=req.garment_type,
+        total_amount_rupees=req.total_amount_rupees,
+        material_expense_rupees=req.material_expense_rupees,
+        delivery_date=deliv_dt,
     )
 
 

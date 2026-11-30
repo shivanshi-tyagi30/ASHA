@@ -9,6 +9,9 @@ import {
   XCircle,
   Sparkles,
   Edit3,
+  AlertTriangle,
+  Clock,
+  TrendingUp,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { speechService } from '../services/speech';
@@ -296,6 +299,9 @@ export const VoiceAssistantPage: React.FC<{ startListeningRequest?: number }> = 
       }
       if (editFields.delivery_day_display && editFields.delivery_day_display !== activePreview.delivery_day_display) {
         overrides.delivery_day_display = editFields.delivery_day_display.trim();
+      }
+      if (editFields.delivery_date !== undefined && editFields.delivery_date !== activePreview.delivery_date) {
+        overrides.delivery_date = editFields.delivery_date;
       }
       if (editFields.phone_number !== undefined && editFields.phone_number !== activePreview.phone_number) {
         overrides.phone_number = editFields.phone_number.trim();
@@ -705,6 +711,112 @@ export const VoiceAssistantPage: React.FC<{ startListeningRequest?: number }> = 
               </div>
             )}
           </div>
+
+          {/* Smart Business Advisor Insights for Voice Order */}
+          {(activePreview.pricing_advice || activePreview.capacity_advice) && (
+            <div className="space-y-2 mt-2">
+              {/* Pricing Advice Card */}
+              {activePreview.pricing_advice && (
+                activePreview.pricing_advice.is_underpriced ? (
+                  <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-control space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-amber-700 flex items-center gap-1.5">
+                        <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                        <span>{language === 'Hindi' ? activePreview.pricing_advice.title_hi : activePreview.pricing_advice.title}</span>
+                      </span>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-chip bg-amber-200/60 text-amber-800">
+                        {t('Too Cheap / Loss', 'सस्ता / नुकसान', 'Sasti Deal')}
+                      </span>
+                    </div>
+                    <p className="text-textPrimary leading-relaxed">
+                      {language === 'Hindi' ? activePreview.pricing_advice.message_hi : activePreview.pricing_advice.message}
+                    </p>
+                    {activePreview.pricing_advice.recommended_price_rupees && (
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-[11px] text-textSecondary">
+                          {t('Recommended price:', 'अनुशंसित दाम:', 'Recommended price:')}{' '}
+                          <strong className="text-textPrimary">₹{activePreview.pricing_advice.recommended_price_rupees}</strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const recPrice = activePreview.pricing_advice.recommended_price_rupees;
+                            const adv = typeof editFields.advance_payment_rupees === 'number' ? editFields.advance_payment_rupees : (activePreview.advance_payment_rupees || 0);
+                            setEditFields({
+                              ...editFields,
+                              total_amount_rupees: recPrice,
+                              remaining_dues_rupees: Math.max(0, recPrice - adv),
+                            });
+                          }}
+                          className="text-xs font-bold px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-control shadow-subtle transition-colors"
+                        >
+                          {t('Change Price to ₹' + activePreview.pricing_advice.recommended_price_rupees, 'दाम ₹' + activePreview.pricing_advice.recommended_price_rupees + ' करें', 'Change Price to ₹' + activePreview.pricing_advice.recommended_price_rupees)}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : activePreview.pricing_advice.status === 'profitable' ? (
+                  <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/30 rounded-control text-xs">
+                    <div className="flex items-center gap-1.5 font-bold text-emerald-800">
+                      <TrendingUp className="w-4 h-4 shrink-0 text-emerald-600" />
+                      <span>{language === 'Hindi' ? activePreview.pricing_advice.title_hi : activePreview.pricing_advice.title}</span>
+                    </div>
+                    <p className="text-textPrimary mt-1 text-[11px]">
+                      {language === 'Hindi' ? activePreview.pricing_advice.message_hi : activePreview.pricing_advice.message}
+                    </p>
+                  </div>
+                ) : null
+              )}
+
+              {/* Capacity Advice Card */}
+              {activePreview.capacity_advice && (
+                !activePreview.capacity_advice.can_fulfill ? (
+                  <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-control space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-red-700 flex items-center gap-1.5">
+                        <Clock className="w-4 h-4 shrink-0 text-red-600" />
+                        <span>{language === 'Hindi' ? activePreview.capacity_advice.title_hi : activePreview.capacity_advice.title}</span>
+                      </span>
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-chip bg-red-200/60 text-red-800">
+                        {t('Overload Warning', 'काम का भारी बोझ', 'Overload')}
+                      </span>
+                    </div>
+                    <p className="text-textPrimary leading-relaxed">
+                      {language === 'Hindi' ? activePreview.capacity_advice.message_hi : activePreview.capacity_advice.message}
+                    </p>
+                    {activePreview.capacity_advice.suggested_date && (
+                      <div className="flex items-center justify-between pt-1">
+                        <span className="text-[11px] text-textSecondary">
+                          {t('Feasible date:', 'सही डिलीवरी तारीख:', 'Feasible date:')}{' '}
+                          <strong className="text-textPrimary">
+                            {activePreview.capacity_advice.suggested_date_display || activePreview.capacity_advice.suggested_date}
+                          </strong>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditFields({
+                              ...editFields,
+                              delivery_day_display: activePreview.capacity_advice.suggested_date_display || activePreview.capacity_advice.suggested_date,
+                              delivery_date: activePreview.capacity_advice.suggested_date,
+                            });
+                          }}
+                          className="text-xs font-bold px-3 py-1 bg-red-600 hover:bg-red-700 text-white rounded-control shadow-subtle transition-colors"
+                        >
+                          {t('Shift Delivery Date', 'यह तारीख चुनें', 'Shift Delivery Date')}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="p-2 bg-emerald-500/10 border border-emerald-500/20 rounded-control flex items-center gap-1.5 text-emerald-800 text-[11px]">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                    <span>{language === 'Hindi' ? activePreview.capacity_advice.message_hi : activePreview.capacity_advice.message}</span>
+                  </div>
+                )
+              )}
+            </div>
+          )}
 
           {/* Action Buttons: Confirm, Correct, Cancel */}
           <div className="flex flex-wrap items-center gap-3">

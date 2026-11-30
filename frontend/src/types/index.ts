@@ -272,3 +272,37 @@ export interface VoiceTurnResponse {
   clarification_options?: string[];
   suggested_quick_replies?: string[];
 }
+
+export interface PricingAdvisorDetail {
+  status: 'underpriced' | 'fair' | 'profitable';
+  is_underpriced: boolean;
+  historical_average_rupees?: number;
+  recommended_price_rupees: number;
+  estimated_profit_rupees: number;
+  estimated_hourly_rate_rupees: number;
+  desired_hourly_rate_rupees: number;
+  title: string;
+  title_hi: string;
+  message: string;
+  message_hi: string;
+}
+
+export interface CapacityAdvisorDetail {
+  status: 'feasible' | 'tight' | 'overbooked';
+  can_fulfill: boolean;
+  pending_orders_count: number;
+  pending_hours_needed: number;
+  available_hours_until_date: number;
+  hours_deficit: number;
+  suggested_date?: string;
+  suggested_date_display?: string;
+  title: string;
+  title_hi: string;
+  message: string;
+  message_hi: string;
+}
+
+export interface OrderAdvisorResponse {
+  pricing: PricingAdvisorDetail;
+  capacity: CapacityAdvisorDetail;
+}

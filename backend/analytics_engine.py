@@ -24,6 +24,9 @@ from schemas import (
     RetentionMetricsResponse,
     DailyBriefingResponse,
     DashboardStatsResponse,
+    OrderAdvisorResponse,
+    PricingAdvisorDetail,
+    CapacityAdvisorDetail,
 )
 
 KOLKATA_TZ = ZoneInfo("Asia/Kolkata")
@@ -705,4 +708,219 @@ def get_dashboard_summary(db: Session) -> DashboardStatsResponse:
         priority_tasks=priority_tasks,
         recent_activity=recent_activity,
         growth_recommendations=growth_recs,
+    )
+
+
+def get_order_advisor(
+    db: Session,
+    garment_type: str = "Suit",
+    total_amount_rupees: float = 0.0,
+    material_expense_rupees: float = 0.0,
+    delivery_date: Optional[datetime.datetime] = None,
+) -> OrderAdvisorResponse:
+    profile = get_business_profile(db)
+    desired_hourly_rupees = paise_to_rupees(profile.desired_hourly_earnings_paise) or 200.0
+    daily_hours = profile.daily_availability_hours or 8.0
+    working_days = profile.working_days_per_week or 6
+
+    now = get_current_kolkata_time().replace(tzinfo=None)
+    if delivery_date and delivery_date.tzinfo:
+        delivery_date = delivery_date.astimezone(KOLKATA_TZ).replace(tzinfo=None)
+    if not delivery_date:
+        delivery_date = now + datetime.timedelta(days=4)
+
+    # 1. Garment & hours estimation
+    hours_map = {
+        "Blouse": 2.5,
+        "Kurti": 2.0,
+        "Suit": 3.0,
+        "Salwar Suit": 3.0,
+        "Pant": 2.0,
+        "Shirt": 2.0,
+        "Lehenga": 5.0,
+        "Anarkali": 4.0,
+        "Gown": 4.0,
+        "Alteration": 1.0,
+    }
+
+    past_same = (
+        db.query(Order)
+        .filter(Order.garment_type.ilike(f"%{garment_type}%"), Order.labour_hours > 0)
+        .all()
+    )
+    if past_same:
+        est_hours = round(sum(o.labour_hours for o in past_same) / len(past_same), 1)
+    else:
+        est_hours = hours_map.get(garment_type, 2.5)
+
+    # 2. Historical price benchmark
+    all_past = (
+        db.query(Order)
+        .filter(Order.garment_type.ilike(f"%{garment_type}%"))
+        .all()
+    )
+    if all_past:
+        hist_avg = round(sum(paise_to_rupees(o.total_amount_paise) for o in all_past) / len(all_past), 0)
+    else:
+        base_map = {
+            "Suit": 850,
+            "Blouse": 450,
+            "Kurti": 500,
+            "Lehenga": 3500,
+            "Anarkali": 1800,
+            "Pant": 400,
+            "Shirt": 400,
+            "Alteration": 150,
+        }
+        hist_avg = float(base_map.get(garment_type, 600))
+
+    labour_val = round(est_hours * desired_hourly_rupees, 0)
+    recommended_price = max(round(material_expense_rupees + labour_val, 0), hist_avg)
+
+    net_profit = max(0.0, round(total_amount_rupees - material_expense_rupees, 2))
+    hourly_rate = round(net_profit / est_hours, 1) if est_hours > 0 else 0.0
+
+    if total_amount_rupees <= 0:
+        pricing_status = "underpriced"
+        is_underpriced = True
+        p_title = "Price Needed"
+        p_title_hi = "दाम दर्ज करें"
+        p_msg = f"Usually you charge ₹{int(hist_avg)} for {garment_type}. Recommended price is ₹{int(recommended_price)}."
+        p_msg_hi = f"{garment_type} के लिए आप आमतौर पर ₹{int(hist_avg)} लेती हैं। अनुशंसित दाम ₹{int(recommended_price)} है।"
+    elif total_amount_rupees < recommended_price * 0.75 or (hourly_rate > 0 and hourly_rate < desired_hourly_rupees * 0.7):
+        pricing_status = "underpriced"
+        is_underpriced = True
+        p_title = "Pricing Alert: Too cheap!"
+        p_title_hi = "दाम बहुत कम है! (नुकसान का खतरा)"
+        p_msg = (
+            f"Usually you charge ₹{int(hist_avg)} for {garment_type}. At ₹{int(total_amount_rupees)}, "
+            f"your net earnings are only ₹{int(hourly_rate)}/hr (target: ₹{int(desired_hourly_rupees)}/hr). "
+            f"This order is not beneficial. Consider setting ₹{int(recommended_price)}."
+        )
+        p_msg_hi = (
+            f"आप {garment_type} के लिए आमतौर पर ₹{int(hist_avg)} लेती हैं। ₹{int(total_amount_rupees)} में आपकी कमाई "
+            f"केवल ₹{int(hourly_rate)}/घंटा बचेगी (लक्ष्य: ₹{int(desired_hourly_rupees)}/घंटा)। दाम बढ़ाकर ₹{int(recommended_price)} करना फायदेमंद रहेगा।"
+        )
+    elif total_amount_rupees >= recommended_price * 1.1 or hourly_rate >= desired_hourly_rupees:
+        pricing_status = "profitable"
+        is_underpriced = False
+        p_title = "Profitable Order!"
+        p_title_hi = "फ़ायदेमंद काम! (बढ़िया कमाई)"
+        p_msg = (
+            f"Good pricing! Net profit: ₹{int(net_profit)} (approx ₹{int(hourly_rate)}/hr). "
+            f"Meets your ₹{int(desired_hourly_rupees)}/hr business target."
+        )
+        p_msg_hi = (
+            f"बढ़िया दाम! इसमें आपको ₹{int(net_profit)} का मुनाफ़ा और ₹{int(hourly_rate)}/घंटा की कमाई होगी। यह काम आपके लिए फ़ायदेमंद है।"
+        )
+    else:
+        pricing_status = "fair"
+        is_underpriced = False
+        p_title = "Fair Price"
+        p_title_hi = "उचित दाम"
+        p_msg = f"This price is fair. Estimated profit: ₹{int(net_profit)} (approx ₹{int(hourly_rate)}/hr)."
+        p_msg_hi = f"यह दाम उचित है। अनुमानित मुनाफ़ा ₹{int(net_profit)} (लगभग ₹{int(hourly_rate)}/घंटा)।"
+
+    pricing_detail = PricingAdvisorDetail(
+        status=pricing_status,
+        is_underpriced=is_underpriced,
+        historical_average_rupees=hist_avg,
+        recommended_price_rupees=recommended_price,
+        estimated_profit_rupees=net_profit,
+        estimated_hourly_rate_rupees=hourly_rate,
+        desired_hourly_rate_rupees=desired_hourly_rupees,
+        title=p_title,
+        title_hi=p_title_hi,
+        message=p_msg,
+        message_hi=p_msg_hi,
+    )
+
+    # 3. Capacity & Workload evaluation
+    active_orders = db.query(Order).filter(Order.status.in_(["pending", "in_progress"])).all()
+    committed_hours = 0.0
+    for o in active_orders:
+        h = o.labour_hours if (o.labour_hours and o.labour_hours > 0) else hours_map.get(o.garment_type, 2.5)
+        prog = 1.0 - (o.work_progress_pct / 100.0)
+        committed_hours += h * prog
+    committed_hours = round(committed_hours, 1)
+
+    available_hours = 0.0
+    cursor = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    while cursor.date() <= delivery_date.date():
+        end = min(cursor + datetime.timedelta(days=1), delivery_date)
+        start = max(cursor, now)
+        if cursor.weekday() < working_days:
+            fraction = max(0.0, (end - start).total_seconds()) / 86400.0
+            available_hours += daily_hours * fraction
+        cursor += datetime.timedelta(days=1)
+    available_hours = round(available_hours, 1)
+
+    total_hours_needed = committed_hours + est_hours
+    deficit = round(total_hours_needed - available_hours, 1)
+
+    suggested_date = None
+    suggested_display = None
+    if deficit > 0:
+        alt = max(delivery_date, now)
+        rem = deficit
+        while rem > 0:
+            alt += datetime.timedelta(days=1)
+            if alt.weekday() < working_days:
+                rem -= daily_hours
+        suggested_date = alt.strftime("%Y-%m-%d")
+        suggested_display = alt.strftime("%A, %d %b")
+
+    target_display = delivery_date.strftime("%d %b")
+
+    if deficit > 0:
+        cap_status = "overbooked"
+        can_fulfill = False
+        c_title = "Workload Alert: Risk of Delay!"
+        c_title_hi = "काम का बोझ ज़्यादा है! (देरी का खतरा)"
+        c_msg = (
+            f"You already have {len(active_orders)} orders pending ({committed_hours} hrs of work). "
+            f"With only {available_hours} hrs available before {target_display}, completing this on time will be difficult. "
+            f"Realistically it can be delivered on {suggested_display}."
+        )
+        c_msg_hi = (
+            f"इस तारीख तक आपके पास पहले से {len(active_orders)} काम पेंडिंग हैं ({committed_hours} घंटे का काम)। "
+            f"आपके पास केवल {available_hours} घंटे उपलब्ध हैं। समय पर पूरा होना मुश्किल है। {suggested_display} तक की तारीख देना बेहतर रहेगा।"
+        )
+    elif total_hours_needed > available_hours * 0.8:
+        cap_status = "tight"
+        can_fulfill = True
+        c_title = "Tight Schedule"
+        c_title_hi = "शेड्यूल भरा हुआ है"
+        c_msg = (
+            f"Schedule is tight: {total_hours_needed} hrs needed out of {available_hours} hrs available before {target_display}."
+        )
+        c_msg_hi = (
+            f"शेड्यूल थोड़ा व्यस्त है: {target_display} तक उपलब्ध {available_hours} में से {total_hours_needed} घंटे काम में लगेंगे।"
+        )
+    else:
+        cap_status = "feasible"
+        can_fulfill = True
+        c_title = "Schedule is Clear"
+        c_title_hi = "समय पर तैयार हो जाएगा"
+        c_msg = f"You have plenty of time ({available_hours} hrs available vs {est_hours} hrs needed for this order)."
+        c_msg_hi = f"आसानी से समय पर हो जाएगा ({available_hours} घंटे उपलब्ध हैं, काम में लगभग {est_hours} घंटे लगेंगे)।"
+
+    capacity_detail = CapacityAdvisorDetail(
+        status=cap_status,
+        can_fulfill=can_fulfill,
+        pending_orders_count=len(active_orders),
+        pending_hours_needed=committed_hours,
+        available_hours_until_date=available_hours,
+        hours_deficit=max(0.0, deficit),
+        suggested_date=suggested_date,
+        suggested_date_display=suggested_display,
+        title=c_title,
+        title_hi=c_title_hi,
+        message=c_msg,
+        message_hi=c_msg_hi,
+    )
+
+    return OrderAdvisorResponse(
+        pricing=pricing_detail,
+        capacity=capacity_detail,
     )

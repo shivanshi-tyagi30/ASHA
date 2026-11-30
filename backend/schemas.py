@@ -391,6 +391,47 @@ class PricingRecommendationResponse(BaseModel):
     formula_explanation: str
 
 
+class OrderAdvisorRequest(BaseModel):
+    garment_type: str = "Suit"
+    total_amount_rupees: float = 0.0
+    material_expense_rupees: float = 0.0
+    delivery_date: Optional[str] = None
+
+
+class PricingAdvisorDetail(BaseModel):
+    status: str  # "underpriced", "fair", "profitable"
+    is_underpriced: bool
+    historical_average_rupees: Optional[float] = None
+    recommended_price_rupees: float
+    estimated_profit_rupees: float
+    estimated_hourly_rate_rupees: float
+    desired_hourly_rate_rupees: float
+    title: str
+    title_hi: str
+    message: str
+    message_hi: str
+
+
+class CapacityAdvisorDetail(BaseModel):
+    status: str  # "feasible", "tight", "overbooked"
+    can_fulfill: bool
+    pending_orders_count: int
+    pending_hours_needed: float
+    available_hours_until_date: float
+    hours_deficit: float = 0.0
+    suggested_date: Optional[str] = None
+    suggested_date_display: Optional[str] = None
+    title: str
+    title_hi: str
+    message: str
+    message_hi: str
+
+
+class OrderAdvisorResponse(BaseModel):
+    pricing: PricingAdvisorDetail
+    capacity: CapacityAdvisorDetail
+
+
 class WhatIfSimulationRequest(BaseModel):
     garment_type: str = "Suit"
     current_price_rupees: float = Field(gt=0, allow_inf_nan=False)
