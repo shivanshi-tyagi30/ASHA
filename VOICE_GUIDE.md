@@ -1,15 +1,16 @@
 # Asha: voice-first tailoring demo
 
-Asha helps a home-based tailor remember work and money and decide what to do next. The existing page layout, sizing, spacing and theme are retained. Labels and prompts are simpler, and Hindi, English and Hinglish are available.
+Asha helps a home-based tailor remember work and money and decide what to do next. The home screen puts a large circular microphone first, with two useful totals and up to three priority jobs underneath. Other page widths and grids are retained. Hindi, English and Hinglish are available.
 
 ## Using Asha
 
-1. Open the voice page using **Boliye / बोलिए / Speak**.
-2. Choose your language. Tap **Suniye / सुनिए / Help** to hear instructions.
-3. Press the purple mic. Tell Asha what you need, then press **Bhejiye / भेजिए / Send**.
-4. Listen to the read-back. Say or press **Haan / हाँ / Yes** only when it is correct. Say **Mat save karo / मत सेव करो / Don’t save** to discard it.
+1. On Home, tap the large **Boliye / बोलिए / Speak** microphone once. This starts the microphone permission/listening flow; opening the site alone does not.
+2. Speak naturally. You can give the customer, garment, agreed price, delivery day, advance, address, phone and measurements in the same sentence. For example: “Rani Gupta ka blouse 1000 rupaye, Friday, 200 advance, chest 36 inches, waist 30, address 12 Gandhi Road, phone 9876543210.”
+3. Asha sends the finished speech automatically. If something is missing, it asks and listens for the answer after reading the question. One answer may provide several remaining details.
+4. Listen to the read-back, including address and measurements. Say **Haan / हाँ / Yes** only if correct. Say **Mat save karo / मत सेव करो / Don’t save** to discard it. No customer, payment or order is created before confirmation.
+5. The customer, current measurements, order measurement snapshot, payment and pending work are saved together. The same Speak entry answers business questions such as “Mere kitne paise baaki hain?”
 
-The optional checkbox sends a finished sentence automatically. It is off initially. It does not keep the microphone listening continuously and it does not skip confirmation before a business record is changed.
+Use **Rokiye / रोकिए / Pause** to stop the conversation and audio. Listening ends after a successful save or business answer, on permission/error/silence, or when leaving the page. Asha never listens while reading a question aloud. Voice options can turn automatic sending/re-listening off; in that mode, use Send. Typing and buttons remain optional fallbacks rather than required steps.
 
 If a browser cannot listen, you can type or dictate through Wispr Flow or a phone keyboard. Wispr Flow is external dictation into the text box, not an embedded Wispr API. Browser speech recognition can require Internet access and varies by browser/device.
 
@@ -17,6 +18,7 @@ If a browser cannot listen, you can type or dictate through Wispr Flow or a phon
 
 | Need | Example | Behavior |
 | --- | --- | --- |
+| Customer and measurements | “New customer name Meena Rao, waist 31, address 42 Park Road, phone 9876543210.” | Reads back and saves a customer without requiring an order or a form. “Meena Rao ka waist 32, address 50 Park Road” updates that customer after confirmation. |
 | Guided new order | “Naya order” / “नया काम” | Asks for the customer, garment, agreed price and delivery day, one question at a time. |
 | Repeat an order | “Neha ka Diwali wala suit phir se banana hai, full sleeves, 850, Saturday delivery, 300 advance.” | Clarifies the customer, reuses historical measurements and asks before saving. |
 | Choose from a list | “Pehla” / “dusra” / “one” / “two” | Selects the same option shown on screen. |
@@ -37,6 +39,8 @@ If a browser cannot listen, you can type or dictate through Wispr Flow or a phon
 | Repeat a reply | “Dobara bolo” / “Repeat that” | Reads the current question or summary again without repeating the business action. |
 | Change reply language | “Hindi mein bolo” / “Speak English” | Changes language while retaining the pending draft. |
 
+Labelled measurements (bust/chest, waist/kamar, hips, length, shoulder, sleeves, front/back neck, armhole and inseam) are stored in inches. Explicit centimetres are converted to inches and read back; without a unit, inches are assumed and stated. Addresses and phone numbers are read back before saving. An update changes current customer measurements; old order snapshots remain unchanged.
+
 Guided booking currently handles one garment record at a time. Bulk capacity can be estimated, but bulk garment booking is not presented as completed functionality.
 
 ## Recovery and accessibility
@@ -45,7 +49,7 @@ Guided booking currently handles one garment record at a time. Bulk capacity can
 - Server records stay in SQLite. Clearing browser storage does not erase the database.
 - Failed requests keep their original retry ID. Do not enter the same payment again; use the retry button.
 - Navigation aborts the browser request and audio playback while preserving the pending request for retry. Server request receipts prevent the tested retries from duplicating a confirmed action.
-- The existing microphone is brought into view on phone entry without resizing the layout or automatically opening a keyboard/permission prompt.
+- The conversation microphone is brought into view on phone entry without opening a keyboard. Permission is requested only after choosing Speak or the microphone. Pausing, leaving the page or ending the task stops automatic re-listening.
 - Microphone denial, silence and recognition-network failures have simple recovery messages. Typing remains available.
 - Dialogs keep keyboard focus inside them, close with Escape and restore focus. Customer selection also works with the keyboard.
 - New measurements are blank rather than fictional body sizes. Existing zero/unknown measurements are shown as unknown, not as standard measurements.
@@ -60,7 +64,7 @@ The guided demo does not need keys. To enable optional providers on your laptop:
 3. For Google speech, add `GOOGLE_TTS_API_KEY`, or point `GOOGLE_APPLICATION_CREDENTIALS` at your credential file outside the repository. Enable Cloud Text-to-Speech in that Google project.
 4. Restart Asha and refresh the browser. Never paste keys into chat or commit them.
 
-Asha now loads the root `.env` without overriding settings already present in the process. AI extraction is schema-validated, cannot execute database actions and cannot calculate financial results. Missing/refused/invalid AI responses fall back to local handling. Unknown or unsupported requests should be clarified; unrestricted conversational understanding is not guaranteed without a configured provider.
+Asha now loads the root `.env` without overriding settings already present in the process. AI extraction is schema-validated, cannot execute database actions and cannot calculate financial results. Missing/refused/invalid AI responses fall back to local handling. GPT receives the unfinished order context for follow-up interpretation; local extraction still works without a key. Unknown or unsupported requests should be clarified; unrestricted conversational understanding is not guaranteed. Open Voice options to see whether GPT has actually responded, rather than only whether a key exists. `/api/voice/capabilities` reports `ai_configured`, `ai_model` and `ai_connection.status` (`not_checked`, `not_configured`, `connected`, `authentication_failed`, `quota_or_rate_limit`, `invalid_response`, or `provider_error`). The status describes the latest interpretation attempt in this server process; it is not a live health probe. Logs report failure categories without printing request contents, provider error bodies or keys.
 
 Google speech is requested from the backend, so keys do not go to the browser. Missing/unavailable cloud speech falls back to browser speech. API availability, quotas and charges are controlled by the provider account. No provider charges or deployment are required to use the local guided demo.
 
@@ -89,6 +93,7 @@ Tests use disposable databases and disable real provider credentials. Browser ch
 ```sh
 python scripts/check_browser.py
 python scripts/check_voice_experience.py
+python scripts/check_spoken_orders.py
 ```
 
 Set `CHROMIUM_PATH` to your installed Chromium executable. Set `ASHA_URL` to the actual local website address when using another port. These checks create fictional records: run them only against a disposable demo database. Browser microphone and audio tests use simulated recognizer/synthesis callbacks; they do not prove real recognition accuracy or audible quality.

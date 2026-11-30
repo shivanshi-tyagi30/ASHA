@@ -8,9 +8,7 @@ import {
   CheckCircle2,
   XCircle,
   Sparkles,
-  Info,
   Edit3,
-  ShieldCheck,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { speechService } from '../services/speech';
@@ -43,7 +41,7 @@ function MessageText({ text }: { text: string }) {
   )}</div>;
 }
 
-export const VoiceAssistantPage: React.FC = () => {
+export const VoiceAssistantPage: React.FC<{ startListeningRequest?: number }> = ({ startListeningRequest = 0 }) => {
   const [messages, setMessages] = useDraftState<Message[]>('messages', () => [
     {
       id: 'welcome',
@@ -60,15 +58,31 @@ export const VoiceAssistantPage: React.FC = () => {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [sessionId, setSessionId] = useDraftState<string | undefined>('session', undefined);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [aiStatus, setAiStatus] = useState<string | null>(null);
+  const refreshConnection = () => api.getVoiceCapabilities().then(info =>
+    setAiStatus(info.ai_configured ? info.ai_connection.status : 'not_configured')).catch(() => {});
+  useEffect(() => { void refreshConnection(); }, []);
   const [language, setLanguage] = useLanguage();
-  const voiceLanguage = language === 'Hindi' ? 'hi-IN' : 'en-IN';
+  const voiceLanguage = language === 'English' ? 'en-IN' : 'hi-IN';
   const t = (en: string, hi: string, hinglish: string) => words(language, en, hi, hinglish);
-  const [handsFree, setHandsFree] = useDraftState('handsFree', false);
+  const [handsFree, setHandsFree] = useDraftState('voiceConversation', true);
   const [activePreview, setActivePreview] = useDraftState<Record<string, any> | null>('preview', null);
   const [isEditingPreview, setIsEditingPreview] = useDraftState('editing', false);
   const [editFields, setEditFields] = useDraftState<Record<string, any>>('edits', {});
 
   const recognizerRef = useRef<any>(null);
+  const conversationActive = useRef(false);
+  const resumeTimer = useRef<number | undefined>(undefined);
+  const startListeningRef = useRef<() => void>(() => {});
+  const pauseConversation = () => {
+    conversationActive.current = false;
+    window.clearTimeout(resumeTimer.current);
+    recognizerRef.current?.abort();
+    setIsListening(false);
+    speechService.stopSpeaking();
+    setIsSpeaking(false);
+  };
+
   const [pendingRequest, setPendingRequest] = useDraftState<PendingRequest | null>('request', null);
   const busyRef = useRef(false);
   const requestController = useRef<AbortController | null>(null);
@@ -93,52 +107,14 @@ export const VoiceAssistantPage: React.FC = () => {
     return () => { window.cancelAnimationFrame(frame); window.removeEventListener('asha-focus-voice', reveal); };
   }, []);
 
-  // Suggested quick prompt chips
-  const suggestedCommands = [
-    {
-      category: t('New order', 'नया काम', 'Naya kaam'),
-      prompt: 'Naya order',
-    },
-    {
-      category: t('Repeat past work', 'पिछला काम दोबारा', 'Pichhla kaam dobara'),
-      prompt: 'Neha ka Diwali wala suit phir se banana hai, full sleeves, ₹850, Saturday delivery, ₹300 advance mila hai.',
-    },
-    {
-      category: t('Work finished', 'काम पूरा हुआ', 'Kaam poora hua'),
-      prompt: 'Neha ka suit ho gaya, teen ghante lage aur ₹150 material mein kharch hue.',
-    },
-    {
-      category: t('Money received', 'पैसे मिले', 'Paise mile'),
-      prompt: 'Neha ne ₹200 aur de diye.',
-    },
-    {
-      category: t('Remember a design', 'डिज़ाइन याद रखिए', 'Design yaad rakhiye'),
-      prompt: 'Neha wala gala rakhna.',
-    },
-    {
-      category: t('Money still due?', 'कितने पैसे बाकी?', 'Kitne paise baaki?'),
-      prompt: 'Mere kitne paise baaki hain?',
-    },
-    {
-      category: t('Tomorrow’s deliveries', 'कल का काम', 'Kal ka kaam'),
-      prompt: 'Kal kya deliver karna hai?',
-    },
-    {
-      category: t('Can I take more work?', 'और काम ले सकती हूँ?', 'Aur kaam le sakti hoon?'),
-      prompt: '5 suits ka naya order hai, Saturday tak ho jayega?',
-    },
-    {
-      category: t('Change the price?', 'दाम बदलूँ?', 'Daam badaloon?'),
-      prompt: 'Agar main silai ka rate ₹500 se ₹600 kar doon, toh meri kamai kitni badhegi?',
-    },
-  ];
-
   // Store the exact request before sending. A failed/reloaded request retains its ID.
   const performRequest = async (request: PendingRequest) => {
     if (busyRef.current) return;
     busyRef.current = true;
     setIsProcessing(true);
     setErrorMessage(null);
+    recognizerRef.current?.abort();
+    setIsListening(false);
     speechService.stopSpeaking();
     setIsSpeaking(false);
     setPendingRequest(request);
@@ -150,8 +126,10 @@ export const VoiceAssistantPage: React.FC = () => {
         : await api.voiceConfirm(request.sessionId, request.confirmed, request.overrides, request.id, request.language, controller.signal);
       if (controller.signal.aborted) return;
       if (response.state === 'error') throw new Error(response.display_text);
+      void refreshConnection();
       if (['Hindi', 'English', 'Hinglish'].includes(response.language || '')) setLanguage(response.language as Language);
       setSessionId(response.session_id);
+      if (response.state === 'success') window.dispatchEvent(new Event('asha-records-changed'));
       setMessages(previous => [...previous, {
         id: request.id, sender: 'asha', text: response.display_text,
         speechText: response.speech_text, structuredPreview: response.structured_preview,
@@ -165,12 +143,22 @@ export const VoiceAssistantPage: React.FC = () => {
       setIsEditingPreview(false);
       setPendingRequest(null);
       if (request.kind === 'turn') setInputTranscript('');
+      const needsAnswer = ['awaiting_clarification', 'awaiting_confirmation'].includes(response.state);
+      const afterSpeech = () => {
+        setIsSpeaking(false);
+        if (handsFree && conversationActive.current && needsAnswer) {
+          resumeTimer.current = window.setTimeout(() => {
+            if (conversationActive.current && !busyRef.current) startListeningRef.current();
+          }, 350);
+        } else if (!needsAnswer) conversationActive.current = false;
+      };
       if (response.speech_text) {
         setIsSpeaking(true);
-        speechService.speak(response.speech_text, 1.0, () => setIsSpeaking(false), response.language || language);
-      }
+        speechService.speak(response.speech_text, 1.0, afterSpeech, response.language || language);
+      } else afterSpeech();
     } catch (err: any) {
       if (controller.signal.aborted) return;
+      conversationActive.current = false;
       if (err.status >= 400 && err.status < 500 && err.status !== 408) {
         setPendingRequest(null);
         setErrorMessage(t('Please check the details, then try again. Nothing new was saved by this request.', 'जानकारी फिर देखिए और कोशिश कीजिए। इस बात से नया हिसाब सेव नहीं हुआ।', 'Jaankari phir dekhein aur koshish karein. Is baat se naya hisaab save nahi hua.'));
@@ -202,13 +190,16 @@ export const VoiceAssistantPage: React.FC = () => {
 
   // Toggle in-app speech recognition
   const toggleListening = () => {
+    window.clearTimeout(resumeTimer.current);
     if (isListening) {
+      conversationActive.current = false;
       recognizerRef.current?.stop();
       setIsListening(false);
       return;
     }
 
     if (isProcessing || pendingRequest) return;
+    conversationActive.current = true;
     speechService.stopSpeaking();
     setIsSpeaking(false);
     setErrorMessage(null);
@@ -230,6 +221,7 @@ export const VoiceAssistantPage: React.FC = () => {
           }
         },
         onError: (error) => {
+          conversationActive.current = false;
           setErrorMessage(language === 'Hinglish' ? error : t(
             'I could not hear you. Check microphone permission, try again, or type here.',
             'आवाज़ नहीं सुन पाई। माइक्रोफ़ोन की अनुमति देखिए, फिर बोलिए या यहाँ लिखिए।', error));
@@ -243,6 +235,7 @@ export const VoiceAssistantPage: React.FC = () => {
     );
 
     if (!recognizer) {
+      conversationActive.current = false;
       setErrorMessage(
         t('This browser cannot listen. You can type or use your phone keyboard microphone or Wispr Flow.', 'यह ब्राउज़र आवाज़ नहीं सुन सकता। आप लिख सकती हैं, या फ़ोन के कीबोर्ड का माइक इस्तेमाल कर सकती हैं।', 'Yeh browser awaaz nahi sun sakta. Aap likh sakti hain, ya phone ke keyboard ka mic ya Wispr Flow use karein.')
       );
@@ -254,13 +247,23 @@ export const VoiceAssistantPage: React.FC = () => {
       setIsListening(true);
       recognizer.start();
     } catch (e: any) {
+      conversationActive.current = false;
       setErrorMessage(`Microphone start error: ${e.message}`);
       setIsListening(false);
     }
   };
 
+  useEffect(() => { startListeningRef.current = toggleListening; });
+  useEffect(() => {
+    if (!startListeningRequest) return;
+    const frame = window.requestAnimationFrame(() => startListeningRef.current());
+    return () => window.cancelAnimationFrame(frame);
+  }, [startListeningRequest]);
+
   // Dispose microphone and playback when leaving the voice screen.
   useEffect(() => () => {
+    conversationActive.current = false;
+    window.clearTimeout(resumeTimer.current);
     requestController.current?.abort();
     if (recognizerRef.current) {
       recognizerRef.current.onresult = null;
@@ -281,14 +284,12 @@ export const VoiceAssistantPage: React.FC = () => {
   };
 
   const handleSpeakMessage = (speechText: string) => {
+    pauseConversation();
     setIsSpeaking(true);
     speechService.speak(speechText, 1.0, () => setIsSpeaking(false), language);
   };
 
-  const stopSpeaking = () => {
-    speechService.stopSpeaking();
-    setIsSpeaking(false);
-  };
+  const stopSpeaking = pauseConversation;
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 pb-24">
@@ -307,29 +308,21 @@ export const VoiceAssistantPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Wispr Flow Integration Badge & Hint */}
-          <div className="flex items-center space-x-2 text-xs bg-accent-subtle text-accent px-3 py-2 rounded-control border border-accent/20">
-            <Info className="w-4 h-4 flex-shrink-0" />
-            <span>
-              <strong>Wispr Flow:</strong> {t('You can dictate into the box below too.', 'नीचे लिखने की जगह में बोल भी सकती हैं।', 'Neeche likhne ki jagah mein bol bhi sakti hain.')}
-            </span>
-          </div>
         </div>
       </div>
-
-      {/* Wispr Flow Detailed Helper Banner */}
-      <div className="bg-surfaceMuted rounded-control p-4 border border-borderSubtle text-xs text-textSecondary flex items-start space-x-3 mb-6">
-        <ShieldCheck className="w-5 h-5 text-accent flex-shrink-0 mt-0.5" />
-        <div>
-          <span className="font-semibold text-textPrimary">{t('How to talk to Asha', 'आशा से कैसे बात करें', 'Asha se kaise baat karein')}</span>
-          <p className="mt-0.5">
-            {t('Press the purple mic and speak. Then press Send. I will ask before saving.', 'बैंगनी माइक दबाकर बोलिए। फिर भेजिए दबाइए। सेव करने से पहले मैं पूछूँगी।', 'Baingani mic dabakar boliye. Phir Bhejiye dabayein. Save karne se pehle main poochoongi.')}
-          </p>
-          <p className="mt-0.5">
-            <label className="cursor-pointer"><input type="checkbox" checked={handsFree} onChange={event => setHandsFree(event.target.checked)} disabled={isListening} className="mr-2 accent-accent" />{t('Send when I finish speaking. Saving still needs my confirmation.', 'बोलना ख़त्म होने पर बात भेज दें। सेव करने से पहले फिर भी मेरी हाँ ज़रूरी है।', 'Bolna khatam hone par baat bhej dein. Save karne se pehle phir bhi meri haan zaroori hai.')}</label>
-          </p>
-        </div>
+      <div className="mb-5 text-sm text-textSecondary flex items-center justify-between gap-3">
+        <p>{t('Speak. I’ll ask if anything is missing. Say yes to save.', 'बोलिए। कुछ छूटेगा तो पूछ लूँगी। सेव करने के लिए हाँ कहिए।', 'Boliye. Kuch chhootega toh pooch loongi. Save karne ke liye haan kahiye.')}</p>
+        <button type="button" onClick={pauseConversation} className="shrink-0 min-h-11 px-3 rounded-control border border-controlBorder">{t('Pause', 'रोकिए', 'Rokiye')}</button>
       </div>
+      <details className="mb-5 text-sm text-textSecondary">
+        <summary className="cursor-pointer">{t('Voice options', 'बोलने की पसंद', 'Bolne ki pasand')}</summary>
+        <label className="block mt-3"><input type="checkbox" checked={handsFree} onChange={event => { setHandsFree(event.target.checked); if (!event.target.checked) pauseConversation(); }} disabled={isListening} className="mr-2 accent-accent" />{t('Send speech automatically and listen for my answer.', 'बात अपने आप भेजें और मेरा जवाब सुनें।', 'Baat apne aap bhejein aur mera jawab sunein.')}</label>
+        {aiStatus && <p className="mt-3" role="status">{aiStatus === 'connected'
+          ? t('GPT connected for understanding your words.', 'आपकी बात समझने के लिए GPT जुड़ा है।', 'Aapki baat samajhne ke liye GPT juda hai.')
+          : aiStatus === 'not_checked'
+            ? t('GPT is configured; the connection has not been checked yet.', 'GPT की सेटिंग है। कनेक्शन की जाँच अभी नहीं हुई।', 'GPT ki setting hai. Connection ki jaanch abhi nahi hui.')
+            : t('Basic understanding is active. GPT is not connected, so I may need shorter requests.', 'अभी सीमित समझ चालू है। GPT नहीं जुड़ा है, इसलिए छोटी-छोटी बातें बताइए।', 'Abhi seemit samajh chalu hai. GPT nahi juda hai, isliye chhoti-chhoti baatein batayein.')}</p>}
+      </details>
 
       {/* Main Conversation History Stream */}
       <div role="log" aria-live="polite" aria-relevant="additions" aria-label={t("Conversation", "बातचीत", "Baatcheet")} className="bg-surface rounded-card border border-borderSubtle shadow-subtle p-5 min-h-[380px] max-h-[550px] overflow-y-auto mb-6 space-y-4">
@@ -543,13 +536,13 @@ export const VoiceAssistantPage: React.FC = () => {
                 <span className="font-semibold text-textPrimary text-sm">{activePreview.delivery_day_display}</span>
               </div>
             )}
-            {activePreview.labour_hours !== undefined && (
+            {activePreview.labour_hours !== undefined && activePreview.total_amount_rupees === undefined && (
               <div className="bg-surface p-3 rounded-control border border-borderSubtle">
                 <span className="text-textSecondary block">{activePreview.total_amount_rupees !== undefined ? "Estimated labour" : "Labour logged"}</span>
                 <span className="font-semibold text-textPrimary text-sm">{activePreview.labour_hours} Hours</span>
               </div>
             )}
-            {activePreview.material_expense_rupees !== undefined && (
+            {activePreview.material_expense_rupees !== undefined && activePreview.total_amount_rupees === undefined && (
               <div className="bg-surface p-3 rounded-control border border-borderSubtle">
                 <span className="text-textSecondary block">Material Expense</span>
                 <span className="font-semibold text-textPrimary text-sm">₹{activePreview.material_expense_rupees}</span>
@@ -652,7 +645,7 @@ export const VoiceAssistantPage: React.FC = () => {
             <option value="Hinglish">Hindi + English</option>
             <option value="English">English</option>
           </select>
-          <button type="button" onClick={() => handleSpeakMessage(t('Press the microphone, tell me what you need, then press Send. I will read it back. Say yes only if it is correct.', 'माइक दबाकर बताइए कि क्या करना है, फिर भेजिए दबाइए। मैं पढ़कर सुनाऊँगी। सही हो तभी हाँ कहिए।', 'माइक दबाकर बताइए कि क्या करना है, फिर भेजिए दबाइए। मैं पढ़कर सुनाऊँगी। सही हो तभी हाँ कहिए।'))} aria-label={t('Listen to instructions', 'तरीका सुनिए', 'Tareeka suniye')} className="text-xs px-3 py-1 rounded-chip bg-accent-subtle text-accent font-medium"><Volume2 className="w-4 h-4 inline mr-1" />{t('Help', 'सुनिए', 'Suniye')}</button>
+          <button type="button" onClick={() => handleSpeakMessage(t('Press the microphone and tell me what you need. I will read it back. Say yes only if it is correct.', 'माइक दबाकर बताइए कि क्या करना है। मैं पढ़कर सुनाऊँगी। सही हो तभी हाँ कहिए।', 'माइक दबाकर बताइए कि क्या करना है। मैं पढ़कर सुनाऊँगी। सही हो तभी हाँ कहिए।'))} aria-label={t('Listen to instructions', 'तरीका सुनिए', 'Tareeka suniye')} className="text-xs px-3 py-1 rounded-chip bg-accent-subtle text-accent font-medium"><Volume2 className="w-4 h-4 inline mr-1" />{t('Help', 'सुनिए', 'Suniye')}</button>
         </div>
       </div>
 
@@ -709,29 +702,14 @@ export const VoiceAssistantPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Suggested Voice Scenarios Chips */}
-      <div className="mt-8">
-        <h2 className="text-xs font-semibold text-textSecondary uppercase tracking-wider mb-3">
-          {t('You can say these things', 'ऐसे बोल सकती हैं', 'Aise bol sakti hain')}
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          {suggestedCommands.map((cmd) => (
-            <button
-              key={cmd.prompt}
-              onClick={() => handleSend(cmd.prompt)}
-              className="text-left p-3 rounded-control bg-surface hover:bg-accent-subtle border border-borderSubtle transition-colors group"
-            >
-              <div className="flex items-center justify-between mb-1">
-                <span className="text-[11px] font-semibold text-accent">{cmd.category}</span>
-                <Mic className="w-3 h-3 text-textDisabled group-hover:text-accent" />
-              </div>
-              <p className="text-xs text-textPrimary leading-snug line-clamp-2">
-                "{cmd.prompt}"
-              </p>
-            </button>
-          ))}
-        </div>
-      </div>
+      <details className="mt-6 text-sm text-textSecondary">
+        <summary className="cursor-pointer">{t('What can I say?', 'क्या बोल सकती हूँ?', 'Kya bol sakti hoon?')}</summary>
+        <ul className="mt-3 space-y-3 list-disc pl-5">
+          <li>{t('Sunita’s blouse, ₹1,000, Friday. Waist 30 inches, address 12 Gandhi Road.', 'सुनीता का ब्लाउज़, हज़ार रुपये, शुक्रवार। कमर तीस इंच, पता बारह गांधी रोड।', 'Sunita ka blouse, hazaar rupaye, Friday. Kamar tees inch, pata 12 Gandhi Road.')}</li>
+          <li>{t('Sunita paid ₹200 more.', 'सुनीता ने दो सौ रुपये और दिए।', 'Sunita ne do sau rupaye aur diye.')}</li>
+          <li>{t('How much money is still due?', 'मेरे कितने पैसे बाकी हैं?', 'Mere kitne paise baaki hain?')}</li>
+        </ul>
+      </details>
     </div>
   );
 };

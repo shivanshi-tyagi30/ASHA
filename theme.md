@@ -8,7 +8,7 @@ ASHA is being built for the Wispr hackathon as a mobile-first website, followed 
 
 This document defines ASHA's implementation tokens. They are project choices inspired by Wispr Flow, **not verified official Wispr brand tokens**. The Wispr Flow website (https://wisprflow.ai/) could not be inspected during preparation because access returned HTTP 403. When official brand assets or reference screenshots are supplied, reconcile this document with those references before changing the implementation. Do not present ASHA as an official Wispr product or reuse Wispr logos without authorization.
 
-ASHA's features, audience, and information architecture are still being discussed. This contract defines presentation without inventing product requirements. Voice-related patterns below apply only if the agreed product includes voice input.
+ASHA is voice-first business intelligence for home-based entrepreneurs. Its primary interaction is speaking, with Hindi, English and Hinglish guidance. Keep the presentation calm, warm and familiar, with concise everyday language.
 
 ## Non-negotiable rules
 
@@ -115,7 +115,7 @@ Use captions for supplementary information only. Keep actionable text at least 1
 
 ### Voice interaction, if included
 
-- Make the microphone control the clear primary action on a voice-focused screen. Use a 64-unit circular accent button with a simple microphone icon.
+- Make the microphone control the clear primary action on a voice-focused screen. Use a circular accent button with a simple microphone icon. The Home microphone is the dominant 144–160 CSS-pixel action, with a soft accent ring and “Boliye / बोलिए / Speak” label. The conversation composer retains its 64-unit microphone.
 - Distinguish idle, listening, processing, completed, and error with explicit text and accessible announcements; never rely only on animation or color.
 - Use a restrained waveform or pulse only during active capture. Keep stop/cancel discoverable, and clearly state when recording is active.
 - Preserve transcripts through recoverable errors. Request microphone permission in context with a short explanation.
@@ -188,3 +188,9 @@ Before accepting any UI change, verify:
 - [ ] No feature, branding asset, or claim was invented to fill missing product details.
 
 Any deliberate visual deviation requires an explicit update to this document before implementation. Until official references are supplied, follow this ASHA contract consistently and retain the distinction between an inspired theme and official Wispr specifications.
+
+## Home and spoken workflow refinement
+
+The updated home dashboard is intentionally simpler: one main circular Speak action for both recording work and asking about the business, two essential totals, and at most three urgent jobs. Keep detailed finance and analytics on their existing pages. No professional accounting jargon or technical provider badges in the main welcome. Retain the existing warm paper, purple accent, typography and reduced-motion support. Other pages retain their established widths and grids.
+
+A person should be able to tap Speak once, dictate several details, answer a missing-detail question, and say yes to save. Read back customer details, price, address and measurements before committing. Pause must stop audio and listening. Recognition errors must not create retry loops or save uncertain transcripts. Typing and tap controls are fallbacks, not compulsory steps. Provider diagnostics belong under optional voice settings, with honest connection status.

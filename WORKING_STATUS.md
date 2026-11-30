@@ -1,20 +1,20 @@
 # Asha: current implementation and verification
 
-Branch: `codex/voice-first-experience`, based on merged `main` commit `327d842`.
+Branch: `codex/simple-voice-orders`, based on merged `main` commit `262ca4b`.
 
-The existing page grids, widths, spacing and breakpoints are retained. Primary labels and instructions are simpler and localized; additional voice functionality uses the existing conversation and confirmation areas. No merge into `main` or deployment was performed.
+The home dashboard is redesigned under the updated request: one large circular microphone, a short welcome, two totals and up to three priority jobs. Technical badges and the duplicate header Speak button are removed from Home. Other pages retain their widths and grids; the conversation has simpler guidance and optional controls. No merge into `main` or deployment was performed.
 
 ## Verified capabilities
 
 | Area | Evidence |
 | --- | --- |
-| Backend | 77 passing tests using disposable SQLite databases and no live provider keys |
+| Backend | 91 passing tests using disposable SQLite databases and no live provider keys |
 | Frontend | TypeScript and Vite production build passed; lint exits successfully with warnings |
 | Existing Neha journey | Browser verified: ₹850 order, ₹300 advance, corrected ₹200 second payment, ₹350 due, ₹150 materials, 3 hours, ₹700 after materials |
 | Recovery | Browser verified: lost confirmation response, reload and retry create one order; draft survives closing and reopening a tab |
 | Guided Hindi booking | Browser verified: one question at a time, reload recovery and explicit confirmation |
 | Reminder workflow | Browser and API verified: date/time clarification, confirmation, persisted reminder and no automatic customer message |
-| Voice controls | Simulated ASR verified: microphone denial sends nothing; optional end-of-sentence auto-send submits exactly one request |
+| Voice controls | Simulated ASR verified: microphone denial sends nothing; default end-of-sentence sending and question/answer re-listening complete an order from one Home tap; optional manual-send mode remains available |
 | Audio fallback | Browser verified with mocked cloud failure and synthesis callbacks: browser speech is used after cloud speech fails |
 | Accessibility | Browser verified: Hindi help text, dialog focus, Escape dismissal; new-customer measurement fields are blank |
 | Languages | API tests cover English, Hindi and Hinglish summaries, changing language during a draft and repeating replies |
@@ -27,6 +27,14 @@ Browser page loads were checked at 390, 768 and 1440 CSS pixels. No uncaught Jav
 The microphone and audio assertions use simulated callbacks, not real speech recordings or audible-quality testing. Existing Python deprecation warnings and frontend lint warnings remain.
 
 ## What changed
+
+- Spoken addresses, phone numbers and labelled measurements are read back and saved with the customer on confirmed order creation. Existing customer measurements update; historical order snapshots remain unchanged.
+- Customer-only creation and measurement/address updates are supported by speech and confirmation, without an order or form.
+- A follow-up can fill multiple order fields. A price sentence is no longer accepted as a customer name; unknown names and ambiguous corrections are clarified.
+- Measurement/house/phone numbers are excluded from price extraction. An advance alone does not become the total price.
+- Confirmed order replies include actual customer and order IDs; tests verify the same records through both Customers and Pending Work APIs and pages.
+- GPT receives unfinished-order context on guided follow-ups. Voice options and capabilities expose actual latest connection/failure status; a present key does not claim a working connection.
+- Home Speak starts the same conversation for entry and business questions. Finished speech sends automatically; the mic resumes after a question finishes and stops after success, an answer, Pause, navigation or recognition failure. No extra Send/Save taps are required, while confirmation is still spoken.
 
 - Guided order entry, numbered choices, shorter confirmations, repeat/help commands and language switching.
 - Hindi/English/Hinglish presentation with Devanagari speech text for Hindi and Hinglish, without requiring AI for the guided flow.
