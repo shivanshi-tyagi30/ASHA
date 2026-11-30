@@ -397,12 +397,17 @@ class ConversationalEngine:
         elif len(matched_by_first) == 1:
             return matched_by_first[0], None, []
 
-        # 4. Fallback - Extract any standalone proper noun token that is not a tailoring word
+        # 4. Fallback - Extract contiguous non-stopword tokens as a single or full name
+        non_stop = []
         tokens = re.findall(r"\b[A-Za-z]{2,25}\b", transcript)
         for tok in tokens:
-            t_low = tok.lower()
-            if t_low not in STOPWORDS_NOT_NAMES:
-                return None, tok.title(), []
+            if tok.lower() not in STOPWORDS_NOT_NAMES:
+                non_stop.append(tok.title())
+            elif non_stop:
+                break
+
+        if non_stop:
+            return None, " ".join(non_stop[:2]), []
 
         return None, None, []
 
