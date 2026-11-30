@@ -1578,10 +1578,21 @@ class ConversationalEngine:
                 detected_intent="clarification_required", state="awaiting_clarification",
             )
         if overrides:
-            allowed = {"total_amount_rupees", "advance_payment_rupees"}
+            allowed = {
+                "total_amount_rupees",
+                "advance_payment_rupees",
+                "customer_name",
+                "garment_type",
+                "specifications",
+                "delivery_day_display",
+                "delivery_date",
+                "phone_number",
+                "address",
+                "notes",
+            }
             if set(overrides) - allowed:
                 from fastapi import HTTPException
-                raise HTTPException(422, "Only total and advance can be edited here.")
+                raise HTTPException(422, "Only supported order fields can be edited.")
             payload.update(overrides)
 
         intent = session.pending_intent
@@ -1598,12 +1609,23 @@ class ConversationalEngine:
             if intent in ["create_order", "create_repeat_order"]:
                 customer_id = payload.get("customer_id")
                 cust_name = payload.get("customer_name")
-                if not customer_id:
-                    cust = self.db.query(Customer).filter(Customer.name == cust_name).first()
+                if cust_name:
+                    cust = self.db.query(Customer).filter(Customer.name.ilike(cust_name)).first()
                     if not cust:
-                        cust = Customer(name=cust_name or "Walk-in Customer", is_repeat=False)
-                        self.db.add(cust)
-                        self.db.flush()
+                        if customer_id:
+                            existing = self.db.get(Customer, customer_id)
+                            if existing and len(existing.orders) == 0:
+                                existing.name = cust_name
+                                cust = existing
+                        if not cust:
+                            cust = Customer(name=cust_name, is_repeat=False)
+                            self.db.add(cust)
+                            self.db.flush()
+                    customer_id = cust.id
+                elif not customer_id:
+                    cust = Customer(name="Walk-in Customer", is_repeat=False)
+                    self.db.add(cust)
+                    self.db.flush()
                     customer_id = cust.id
 
                 cust = self.db.get(Customer, customer_id)
@@ -1617,7 +1639,15 @@ class ConversationalEngine:
                 adv_paise = rupees_to_paise(float(payload.get("advance_payment_rupees", 300)))
                 rem_paise = max(0, tot_paise - adv_paise)
 
-                deliv_dt = datetime.datetime.fromisoformat(payload.get("delivery_date", datetime.datetime.utcnow().isoformat()))
+                deliv_val = payload.get("delivery_date")
+                deliv_dt = None
+                if deliv_val:
+                    try:
+                        deliv_dt = datetime.datetime.fromisoformat(str(deliv_val).replace("Z", "+00:00"))
+                    except Exception:
+                        pass
+                if not deliv_dt:
+                    deliv_dt = datetime.datetime.utcnow() + datetime.timedelta(days=3)
 
                 new_order = Order(
                     order_number=order_num,

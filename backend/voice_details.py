@@ -76,7 +76,14 @@ def spoken_name(text, bare=False):
 
 def save_customer_details(db, customer, payload):
     from models import CustomerMeasurement
-    for key, field in [('customer_address', 'address'), ('customer_phone', 'phone')]:
+    for key, field in [
+        ('customer_address', 'address'),
+        ('address', 'address'),
+        ('customer_phone', 'phone'),
+        ('phone_number', 'phone'),
+        ('phone', 'phone'),
+        ('notes', 'notes'),
+    ]:
         if payload.get(key):
             setattr(customer, field, payload[key])
     measurements = payload.get('spoken_measurements') or {}

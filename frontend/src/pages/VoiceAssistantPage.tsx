@@ -276,10 +276,43 @@ export const VoiceAssistantPage: React.FC<{ startListeningRequest?: number }> = 
 
   const handleConfirmAction = async (confirmed: boolean) => {
     if (!sessionId || busyRef.current || pendingRequest) return;
-    const overrides = confirmed && activePreview?.total_amount_rupees !== undefined ? {
-      total_amount_rupees: Number(editFields.total_amount_rupees),
-      advance_payment_rupees: Number(editFields.advance_payment_rupees),
-    } : undefined;
+    let overrides: Record<string, any> | undefined = undefined;
+    if (confirmed && activePreview) {
+      overrides = {};
+      if (editFields.total_amount_rupees !== undefined) {
+        overrides.total_amount_rupees = Number(editFields.total_amount_rupees);
+      }
+      if (editFields.advance_payment_rupees !== undefined) {
+        overrides.advance_payment_rupees = Number(editFields.advance_payment_rupees);
+      }
+      if (editFields.customer_name && editFields.customer_name !== activePreview.customer_name) {
+        overrides.customer_name = editFields.customer_name.trim();
+      }
+      if (editFields.garment_type && editFields.garment_type !== activePreview.garment_type) {
+        overrides.garment_type = editFields.garment_type.trim();
+      }
+      if (editFields.specifications !== undefined && editFields.specifications !== activePreview.specifications) {
+        overrides.specifications = editFields.specifications.trim();
+      }
+      if (editFields.delivery_day_display && editFields.delivery_day_display !== activePreview.delivery_day_display) {
+        overrides.delivery_day_display = editFields.delivery_day_display.trim();
+      }
+      if (editFields.phone_number !== undefined && editFields.phone_number !== activePreview.phone_number) {
+        overrides.phone_number = editFields.phone_number.trim();
+      }
+      if (editFields.address !== undefined && editFields.address !== activePreview.address) {
+        overrides.address = editFields.address.trim();
+      }
+      if (editFields.payment_amount_rupees !== undefined && editFields.payment_amount_rupees !== activePreview.payment_amount_rupees) {
+        overrides.payment_amount_rupees = Number(editFields.payment_amount_rupees);
+      }
+      if (editFields.refund_amount_rupees !== undefined && editFields.refund_amount_rupees !== activePreview.refund_amount_rupees) {
+        overrides.refund_amount_rupees = Number(editFields.refund_amount_rupees);
+      }
+      if (Object.keys(overrides).length === 0) {
+        overrides = undefined;
+      }
+    }
     await performRequest({ kind: 'confirm', id: crypto.randomUUID(), sessionId, confirmed, overrides, language });
   };
 
@@ -453,27 +486,106 @@ export const VoiceAssistantPage: React.FC<{ startListeningRequest?: number }> = 
             {activePreview.payment_amount_rupees !== undefined && (
               <div className="bg-surface p-3 rounded-control border border-borderSubtle">
                 <span className="text-textSecondary block">{t('Money received', 'मिले हुए पैसे', 'Mile hue paise')}</span>
-                <span className="font-semibold text-textPrimary text-sm">₹{activePreview.payment_amount_rupees}</span>
+                {isEditingPreview ? (
+                  <input
+                    type="number"
+                    aria-label="Payment amount in rupees"
+                    min="0" step="0.01"
+                    value={editFields.payment_amount_rupees ?? ''}
+                    onChange={(e) =>
+                      setEditFields({
+                        ...editFields,
+                        payment_amount_rupees: parseFloat(e.target.value) || 0,
+                      })
+                    }
+                    className="w-full border border-controlBorder rounded p-1 text-sm font-semibold mt-1 bg-surface text-textPrimary focus:outline-none focus:ring-1 focus:ring-accent"
+                  />
+                ) : (
+                  <span className="font-semibold text-textPrimary text-sm">₹{editFields.payment_amount_rupees ?? activePreview.payment_amount_rupees}</span>
+                )}
               </div>
             )}
             {activePreview.refund_amount_rupees !== undefined && (
               <div className="bg-surface p-3 rounded-control border border-borderSubtle">
                 <span className="text-textSecondary block">{t('Money already returned', 'वापस दिए हुए पैसे', 'Wapas diye hue paise')}</span>
-                <span className="font-semibold text-textPrimary text-sm">₹{activePreview.refund_amount_rupees}</span>
+                {isEditingPreview ? (
+                  <input
+                    type="number"
+                    aria-label="Refund amount in rupees"
+                    min="0" step="0.01"
+                    value={editFields.refund_amount_rupees ?? ''}
+                    onChange={(e) =>
+                      setEditFields({
+                        ...editFields,
+                        refund_amount_rupees: parseFloat(e.target.value) || 0,
+                      })
+                    }
+                    className="w-full border border-controlBorder rounded p-1 text-sm font-semibold mt-1 bg-surface text-textPrimary focus:outline-none focus:ring-1 focus:ring-accent"
+                  />
+                ) : (
+                  <span className="font-semibold text-textPrimary text-sm">₹{editFields.refund_amount_rupees ?? activePreview.refund_amount_rupees}</span>
+                )}
               </div>
             )}
             {activePreview.customer_name && (
               <div className="bg-surface p-3 rounded-control border border-borderSubtle">
-                <span className="text-textSecondary block">Customer</span>
-                <span className="font-semibold text-textPrimary text-sm">{activePreview.customer_name}</span>
+                <span className="text-textSecondary block">{t('Customer', 'ग्राहक', 'Grahak')}</span>
+                {isEditingPreview ? (
+                  <input
+                    type="text"
+                    aria-label="Customer Name"
+                    value={editFields.customer_name ?? ''}
+                    onChange={(e) =>
+                      setEditFields({
+                        ...editFields,
+                        customer_name: e.target.value,
+                      })
+                    }
+                    className="w-full border border-controlBorder rounded p-1 text-sm font-semibold mt-1 bg-surface text-textPrimary focus:outline-none focus:ring-1 focus:ring-accent"
+                  />
+                ) : (
+                  <span className="font-semibold text-textPrimary text-sm">{editFields.customer_name ?? activePreview.customer_name}</span>
+                )}
               </div>
             )}
             {activePreview.garment_type && (
               <div className="bg-surface p-3 rounded-control border border-borderSubtle">
                 <span className="text-textSecondary block">{t('Work details', 'काम की जानकारी', 'Kaam ki jaankari')}</span>
-                <span className="font-semibold text-textPrimary text-sm">
-                  {activePreview.garment_type} ({activePreview.specifications || 'Standard'})
-                </span>
+                {isEditingPreview ? (
+                  <div className="space-y-1.5 mt-1">
+                    <input
+                      type="text"
+                      aria-label="Garment Type"
+                      placeholder={t('Garment (e.g. Blouse)', 'कपड़े का प्रकार (जैसे ब्लाउज)', 'Kapde ka prakar (jaise Blouse)')}
+                      value={editFields.garment_type ?? ''}
+                      onChange={(e) =>
+                        setEditFields({
+                          ...editFields,
+                          garment_type: e.target.value,
+                        })
+                      }
+                      className="w-full border border-controlBorder rounded p-1 text-sm font-semibold bg-surface text-textPrimary focus:outline-none focus:ring-1 focus:ring-accent"
+                    />
+                    <input
+                      type="text"
+                      aria-label="Specifications"
+                      placeholder={t('Specifications (e.g. Designer)', 'विवरण (जैसे डिजाइनर)', 'Vivran (jaise Designer)')}
+                      value={editFields.specifications ?? ''}
+                      onChange={(e) =>
+                        setEditFields({
+                          ...editFields,
+                          specifications: e.target.value,
+                        })
+                      }
+                      className="w-full border border-controlBorder rounded p-1 text-xs text-textSecondary bg-surface focus:outline-none focus:ring-1 focus:ring-accent"
+                    />
+                  </div>
+                ) : (
+                  <span className="font-semibold text-textPrimary text-sm">
+                    {editFields.garment_type ?? activePreview.garment_type}
+                    {(editFields.specifications ?? activePreview.specifications) ? ` (${editFields.specifications ?? activePreview.specifications})` : ''}
+                  </span>
+                )}
               </div>
             )}
             {activePreview.total_amount_rupees !== undefined && (
@@ -485,18 +597,20 @@ export const VoiceAssistantPage: React.FC<{ startListeningRequest?: number }> = 
                     aria-label="Total amount in rupees"
                     min="0" step="0.01"
                     value={editFields.total_amount_rupees ?? ''}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const tot = val === '' ? '' : parseFloat(val) || 0;
+                      const adv = typeof editFields.advance_payment_rupees === 'number' ? editFields.advance_payment_rupees : (parseFloat(editFields.advance_payment_rupees) || 0);
                       setEditFields({
                         ...editFields,
-                        total_amount_rupees: parseFloat(e.target.value) || 0,
-                        remaining_dues_rupees:
-                          (parseFloat(e.target.value) || 0) - (editFields.advance_payment_rupees || 0),
-                      })
-                    }
-                    className="w-full border border-controlBorder rounded p-1 text-sm font-semibold mt-1"
+                        total_amount_rupees: tot,
+                        remaining_dues_rupees: typeof tot === 'number' ? Math.max(0, tot - adv) : 0,
+                      });
+                    }}
+                    className="w-full border border-controlBorder rounded p-1 text-sm font-semibold mt-1 bg-surface text-textPrimary focus:outline-none focus:ring-1 focus:ring-accent"
                   />
                 ) : (
-                  <span className="font-bold text-accent text-base">₹{editFields.total_amount_rupees}</span>
+                  <span className="font-bold text-accent text-base">₹{editFields.total_amount_rupees ?? activePreview.total_amount_rupees}</span>
                 )}
               </div>
             )}
@@ -509,31 +623,73 @@ export const VoiceAssistantPage: React.FC<{ startListeningRequest?: number }> = 
                     aria-label="Advance received in rupees"
                     min="0" step="0.01"
                     value={editFields.advance_payment_rupees ?? ''}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      const adv = val === '' ? '' : parseFloat(val) || 0;
+                      const tot = typeof editFields.total_amount_rupees === 'number' ? editFields.total_amount_rupees : (parseFloat(editFields.total_amount_rupees) || 0);
                       setEditFields({
                         ...editFields,
-                        advance_payment_rupees: parseFloat(e.target.value) || 0,
-                        remaining_dues_rupees:
-                          (editFields.total_amount_rupees || 0) - (parseFloat(e.target.value) || 0),
-                      })
-                    }
-                    className="w-full border border-controlBorder rounded p-1 text-sm font-semibold mt-1"
+                        advance_payment_rupees: adv,
+                        remaining_dues_rupees: typeof adv === 'number' ? Math.max(0, tot - adv) : tot,
+                      });
+                    }}
+                    className="w-full border border-controlBorder rounded p-1 text-sm font-semibold mt-1 bg-surface text-textPrimary focus:outline-none focus:ring-1 focus:ring-accent"
                   />
                 ) : (
-                  <span className="font-bold text-success text-base">₹{editFields.advance_payment_rupees}</span>
+                  <span className="font-bold text-success text-base">₹{editFields.advance_payment_rupees ?? activePreview.advance_payment_rupees}</span>
                 )}
               </div>
             )}
-            {activePreview.remaining_dues_rupees !== undefined && (
+            {(activePreview.remaining_dues_rupees !== undefined || activePreview.total_amount_rupees !== undefined) && (
               <div className="bg-surface p-3 rounded-control border border-borderSubtle">
                 <span className="text-textSecondary block">{t('Still to collect', 'बाकी पैसे', 'Baaki paise')}</span>
-                <span className="font-bold text-error text-base">₹{editFields.remaining_dues_rupees}</span>
+                <span className="font-bold text-error text-base">
+                  ₹{Math.max(0, (Number(editFields.total_amount_rupees) || 0) - (Number(editFields.advance_payment_rupees) || 0))}
+                </span>
               </div>
             )}
-            {activePreview.delivery_day_display && (
+            {(activePreview.delivery_day_display || activePreview.delivery_date) && (
               <div className="bg-surface p-3 rounded-control border border-borderSubtle">
                 <span className="text-textSecondary block">{t('Delivery day', 'डिलीवरी का दिन', 'Delivery ka din')}</span>
-                <span className="font-semibold text-textPrimary text-sm">{activePreview.delivery_day_display}</span>
+                {isEditingPreview ? (
+                  <input
+                    type="text"
+                    aria-label="Delivery Day"
+                    placeholder={t('Delivery day (e.g. Friday)', 'डिलीवरी का दिन (जैसे शुक्रवार)', 'Delivery ka din (jaise Friday)')}
+                    value={editFields.delivery_day_display ?? ''}
+                    onChange={(e) =>
+                      setEditFields({
+                        ...editFields,
+                        delivery_day_display: e.target.value,
+                      })
+                    }
+                    className="w-full border border-controlBorder rounded p-1 text-sm font-semibold mt-1 bg-surface text-textPrimary focus:outline-none focus:ring-1 focus:ring-accent"
+                  />
+                ) : (
+                  <span className="font-semibold text-textPrimary text-sm">{editFields.delivery_day_display ?? activePreview.delivery_day_display}</span>
+                )}
+              </div>
+            )}
+            {(activePreview.phone_number || (isEditingPreview && (activePreview.customer_name || activePreview.garment_type))) && (
+              <div className="bg-surface p-3 rounded-control border border-borderSubtle">
+                <span className="text-textSecondary block">{t('Phone number', 'फ़ोन नंबर', 'Phone number')}</span>
+                {isEditingPreview ? (
+                  <input
+                    type="tel"
+                    aria-label="Phone number"
+                    placeholder={t('Phone number', 'फ़ोन नंबर', 'Phone number')}
+                    value={editFields.phone_number ?? ''}
+                    onChange={(e) =>
+                      setEditFields({
+                        ...editFields,
+                        phone_number: e.target.value,
+                      })
+                    }
+                    className="w-full border border-controlBorder rounded p-1 text-sm font-semibold mt-1 bg-surface text-textPrimary focus:outline-none focus:ring-1 focus:ring-accent"
+                  />
+                ) : (
+                  <span className="font-semibold text-textPrimary text-sm">{editFields.phone_number || activePreview.phone_number}</span>
+                )}
               </div>
             )}
             {activePreview.labour_hours !== undefined && activePreview.total_amount_rupees === undefined && (

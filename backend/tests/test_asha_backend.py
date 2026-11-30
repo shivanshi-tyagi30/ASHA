@@ -437,6 +437,35 @@ def test_invalid_preview_edits_cannot_mutate_records():
     assert res.json()['state'] == 'success'
 
 
+def test_full_preview_edits_persist_customer_garment_and_delivery():
+    draft = client.post('/api/voice/turn', json={'user_transcript': 'Suhanee ka suit 850'}).json()
+    sid = draft['session_id']
+    res = client.post('/api/voice/confirm', json={
+        'session_id': sid,
+        'confirmed': True,
+        'overrides': {
+            'customer_name': 'Neha Aggrawal',
+            'garment_type': 'Blouse',
+            'specifications': 'Designer neck',
+            'total_amount_rupees': 1200,
+            'advance_payment_rupees': 400,
+            'delivery_day_display': 'Monday',
+            'phone_number': '9876543210',
+        },
+    })
+    assert res.status_code == 200
+    data = res.json()
+    assert data['state'] == 'success'
+    with SessionLocal() as db:
+        order = db.query(Order).filter(Order.garment_type == 'Blouse').order_by(Order.id.desc()).first()
+        assert order is not None
+        assert order.specifications == 'Designer neck'
+        assert order.total_amount_paise == 120000
+        assert order.advance_payment_paise == 40000
+        assert order.customer.name == 'Neha Aggrawal'
+        assert order.customer.phone == '9876543210'
+
+
 def test_ambiguous_payment_does_not_choose_another_customer():
     with SessionLocal() as db:
         for name in ['Neha Sharma', 'Neha Verma']:
