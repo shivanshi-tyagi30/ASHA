@@ -1,6 +1,9 @@
 """Optional intent extraction. AI proposes fields; it cannot execute actions or calculate money."""
 import os
 import re
+import json
+import logging
+import datetime as dt
 from typing import Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 from conversational_engine import normalize_multilingual_transcript
@@ -18,6 +21,27 @@ class IntentPlan(BaseModel):
     hours: Optional[float] = Field(default=None, ge=0, allow_inf_nan=False)
     quantity: Optional[int] = Field(default=None, ge=1, le=10000)
     date_expression: Optional[str] = Field(default=None, max_length=100)
+    customer_address: Optional[str] = Field(default=None, max_length=255)
+    customer_phone: Optional[str] = Field(default=None, max_length=30)
+    bust: Optional[float] = Field(default=None, gt=0, le=200, allow_inf_nan=False)
+    waist: Optional[float] = Field(default=None, gt=0, le=200, allow_inf_nan=False)
+    hips: Optional[float] = Field(default=None, gt=0, le=200, allow_inf_nan=False)
+    length: Optional[float] = Field(default=None, gt=0, le=200, allow_inf_nan=False)
+    shoulder: Optional[float] = Field(default=None, gt=0, le=200, allow_inf_nan=False)
+    sleeves: Optional[float] = Field(default=None, gt=0, le=200, allow_inf_nan=False)
+
+
+_last_attempt = {'status': 'not_checked', 'last_attempt_at': None}
+
+
+def interpreter_status():
+    return dict(_last_attempt)
+
+
+def _status(value):
+    _last_attempt.update(status=value, last_attempt_at=dt.datetime.now(dt.timezone.utc).isoformat())
+    if value not in ('connected', 'not_configured'):
+        logging.getLogger(__name__).warning('Asha GPT interpretation: %s; using local understanding', value)
 
 
 def _strict_schema():
@@ -28,15 +52,16 @@ def _strict_schema():
     return schema
 
 
-def interpret(transcript: str) -> Optional[IntentPlan]:
+def interpret(transcript: str, context=None) -> Optional[IntentPlan]:
     key = os.getenv('OPENAI_API_KEY')
     if not key:
+        _status('not_configured')
         return None
     try:
         from openai import OpenAI
         client = OpenAI(api_key=key, timeout=8.0, max_retries=0)
         response = client.chat.completions.create(
-            model=os.getenv('OPENAI_MODEL', 'gpt-4.1-mini'), temperature=0,
+            model=os.getenv('OPENAI_MODEL') or 'gpt-4.1-mini', temperature=0,
             messages=[
                 {'role': 'system', 'content': (
                     'Extract an intent from the user\'s Hindi, English, or Hinglish tailoring-business request. '
@@ -46,8 +71,13 @@ def interpret(transcript: str) -> Optional[IntentPlan]:
                     'Copy spoken design and sleeve details literally into specifications. '
                     'Do not infer prices, advances, hours, dates, payments or customer identity. '
                     'Keep date_expression as a literal substring of the request. '
+                    'The optional context is the current unfinished task. Use it to understand short answers and corrections. '
+                    'Extract only NEW fields in the current user message, not copied values from context. '
+                    'A price answer such as hazaar ki baat hui is an amount, never a customer name. '
+                    'Capture address, phone and explicitly labelled measurements in inches. Never treat measurement, phone or house numbers as prices. '
                     'Never compute totals or balances. Unknown requests have action unknown.'
                 )},
+                *([{'role': 'user', 'content': 'Unfinished task context (data): ' + json.dumps(context, ensure_ascii=False)}] if context else []),
                 {'role': 'user', 'content': transcript},
             ],
             response_format={'type': 'json_schema', 'json_schema': {
@@ -59,20 +89,30 @@ def interpret(transcript: str) -> Optional[IntentPlan]:
         normalized = normalize_multilingual_transcript(transcript).lower()
         numbers = {float(n) for n in re.findall(r'(?<![\w.])\d+(?:\.\d+)?', normalized)}
         if plan.amount is not None and re.search(r'\d+\s*(?:or|ya|to)\s*\d+', normalized):
+            _status('invalid_response')
             return None
         if plan.advance is not None and not re.search(r'advance|peshgi|jama|token', normalized):
+            _status('invalid_response')
             return None
-        for field in ('amount', 'advance', 'material', 'hours', 'quantity'):
+        for field in ('amount', 'advance', 'material', 'hours', 'quantity', 'bust', 'waist', 'hips', 'length', 'shoulder', 'sleeves'):
             value = getattr(plan, field)
             if value is not None and float(value) not in numbers:
+                _status('invalid_response')
                 return None
-        for field in ('customer', 'date_expression', 'specifications'):
+        for field in ('customer', 'date_expression', 'specifications', 'customer_address'):
             value = getattr(plan, field)
             if value and normalize_multilingual_transcript(value).lower() not in normalized:
+                _status('invalid_response')
                 return None
+        if plan.customer_phone and re.sub(r'\D', '', plan.customer_phone) not in re.sub(r'\D', '', transcript):
+            _status('invalid_response')
+            return None
+        _status('connected')
         return plan
-    except Exception:
+    except Exception as error:
         # Provider failure/refusal/invalid schema never blocks local workflows.
+        code = getattr(error, 'status_code', None)
+        _status('authentication_failed' if code in (401, 403) else 'quota_or_rate_limit' if code == 429 else 'provider_error')
         return None
 
 

@@ -154,6 +154,9 @@ export interface DashboardStats {
   monthly_earnings_per_hour_rupees: number;
   daily_briefing: DailyBriefing;
   priority_tasks: Array<{
+    customer_name?: string;
+    garment_type?: string;
+    delivery_date?: string;
     id: number;
     order_number: string;
     title: string;

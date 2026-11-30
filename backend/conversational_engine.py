@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 from typing import Dict, Any, Optional, Tuple, List
 from sqlalchemy.orm import Session
+from voice_details import without_details, save_customer_details, spoken_name
 
 from models import (
     Customer,
@@ -253,7 +254,7 @@ def normalize_multilingual_transcript(text: str) -> str:
 
 def extract_money_amounts(text: str) -> List[float]:
     """Extract amounts including zero/small values, excluding hours and quantities."""
-    norm = normalize_multilingual_transcript(text)
+    norm = without_details(normalize_multilingual_transcript(text))
     norm = re.sub(r'\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}/\d{4}\b|\bORD[-\w]+\b', ' ', norm, flags=re.I)
     results = []
     for match in re.finditer(r"(?:₹|\bRs\.?|\bINR)?\s*(-?\d+(?:\.\d{1,2})?)\b", norm, flags=re.I):
@@ -366,6 +367,10 @@ class ConversationalEngine:
 
     def _extract_customer(self, transcript: str) -> Tuple[Optional[Customer], Optional[str], List[Customer]]:
         """Dynamically extracts customer from DB or parses new customer name from transcript."""
+        transcript = without_details(transcript)
+        explicit = spoken_name(transcript)
+        if explicit:
+            transcript = explicit + ' ka'
         transcript_lower = transcript.lower()
         customers = self.db.query(Customer).all()
 
@@ -423,7 +428,7 @@ class ConversationalEngine:
             elif non_stop:
                 break
 
-        if non_stop:
+        if non_stop and not re.search(r'\b(hazar|hazaar|thousand|baat|hui|rupee|rupees|naam|name|customer)\b', transcript_lower):
             return None, " ".join(non_stop[:2]), []
 
         return None, None, []
@@ -486,6 +491,7 @@ class ConversationalEngine:
 
     def _extract_financials(self, transcript: str) -> Tuple[Optional[int], int, Optional[int]]:
         """Extracts total_amount, advance_payment, remaining_dues contextually. Returns None if no price was mentioned."""
+        transcript = without_details(transcript)
         t_low = transcript.lower()
         amounts = extract_money_amounts(transcript)
 
@@ -516,8 +522,7 @@ class ConversationalEngine:
             if other_amounts:
                 total_amount = max(other_amounts)
             else:
-                total_amount = advance_amount
-                advance_amount = 0
+                return None, advance_amount, None
         else:
             # STRICT RULE: NEVER assume advance if no advance keyword was spoken!
             advance_amount = 0
@@ -669,6 +674,23 @@ class ConversationalEngine:
         garment, specs = self._extract_garment_and_specs(transcript, customer)
         total_amount, advance_amount, outstanding = self._extract_financials(transcript)
 
+        if not customer and not new_cust_name:
+            session.pending_intent = 'wf_order'
+            fields = {'step': 'customer', 'prompt': 'ask_customer'}
+            if garment != 'Tailoring Work':
+                fields['garment'] = garment
+            if total_amount is not None:
+                fields['amount'] = total_amount
+                fields['advance'] = advance_amount
+            target, explicit, _ = check_explicit_date(transcript)
+            if explicit:
+                fields['day'] = target.date().isoformat()
+            session.extracted_fields_json = json.dumps(fields)
+            session.confirmation_status = 'awaiting_clarification'
+            self.db.commit()
+            return VoiceTurnResponse(session_id=session.id, detected_intent='ask_customer',
+                display_text='Who is this order for?', speech_text='Yeh kaam kis customer ka hai?', state='awaiting_clarification')
+
         # IF AMOUNT IS NOT MENTIONED: Prompt user for amount instead of assuming!
         if total_amount is None:
             session.pending_intent = "create_order_pending_amount"
@@ -738,9 +760,9 @@ class ConversationalEngine:
         if session.pending_intent == "create_order_pending_amount":
             amounts = extract_money_amounts(transcript)
             if amounts:
-                raw_transcript = data.get("raw_transcript", "")
+                raw_transcript = without_details(data.get("raw_transcript", ""))
                 raw_transcript = re.sub(r"\d+\s*(?:ya|or|se|to)\s*\d+", str(amounts[0]), raw_transcript, flags=re.I)
-                combined = f"{raw_transcript} {amounts[0]} rupaye"
+                combined = f"{raw_transcript}, {without_details(transcript)}"
                 session.confirmation_status = "idle"
                 session.pending_intent = None
                 self.db.commit()
@@ -1584,6 +1606,9 @@ class ConversationalEngine:
                         self.db.flush()
                     customer_id = cust.id
 
+                cust = self.db.get(Customer, customer_id)
+                save_customer_details(self.db, cust, payload)
+
                 today_tag = datetime.datetime.utcnow().strftime("%Y%m%d")
                 order_count = self.db.query(Order).count() + 1
                 order_num = f"ORD-{today_tag}-{order_count:03d}"
@@ -1676,7 +1701,9 @@ class ConversationalEngine:
                     detected_intent="create_order_success",
 
                     state="success",
-                    structured_preview={"order_number": order_num, "status": "saved"},
+                    structured_preview={"order_number": order_num, "order_id": new_order.id,
+                        "customer_id": customer_id, "customer_name": cust.name,
+                        "garment_type": new_order.garment_type, "status": "saved"},
                 )
 
             # 2. Execute order completion & expense logging

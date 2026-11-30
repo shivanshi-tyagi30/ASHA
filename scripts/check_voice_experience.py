@@ -85,12 +85,13 @@ with sync_playwright() as p:
     print('PASS: microphone denial causes no submission and typing remains available')
 
     page.evaluate('window.__micDenied = false; window.__nextSpeech = "Mere kitne paise baaki hain?"')
-    page.get_by_role('checkbox').check()
+    page.get_by_text('बोलने की पसंद', exact=True).click()
+    expect(page.get_by_role('checkbox')).to_be_checked()
     page.get_by_role('button', name='बोलने के लिए माइक दबाइए', exact=True).click()
     page.wait_for_function('window.__spoken.some(s => s.text.includes("अभी मिले नहीं"))')
     assert len(requests) == 1
     assert page.locator('#voiceInput').input_value() == ''
-    print('PASS: opt-in automatic send submits one final transcript and speaks grounded dues')
+    print('PASS: default automatic send submits one final transcript and speaks grounded dues')
 
     # Simulate cloud TTS being configured but failing; browser speech must still finish.
     page.route('**/api/voice/capabilities', lambda route: route.fulfill(json={'cloud_speech_configured': True}))

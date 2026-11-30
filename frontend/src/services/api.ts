@@ -27,6 +27,11 @@ async function voiceError(res: Response): Promise<never> {
 }
 
 export const api = {
+  getVoiceCapabilities: async (): Promise<{ ai_configured: boolean; ai_model: string; ai_connection: { status: string } }> => {
+    const res = await fetch(`${API_BASE}/voice/capabilities`);
+    if (!res.ok) throw new Error('Voice connection unavailable');
+    return res.json();
+  },
   getSpokenBriefing: async (language: string): Promise<VoiceTurnResponse> => {
     const res = await fetch(`${API_BASE}/voice/briefing?language=${encodeURIComponent(language)}`);
     if (!res.ok) throw new Error('Briefing unavailable');

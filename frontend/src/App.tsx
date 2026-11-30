@@ -18,6 +18,7 @@ const readTab = () => {
 };
 
 export const App: React.FC = () => {
+  const [voiceLaunch, setVoiceLaunch] = useState(0);
   const [currentTab, setCurrentTab] = useState<string>(readTab);
   const [activeOrdersCount, setActiveOrdersCount] = useState(0);
   const [pendingRemindersCount, setPendingRemindersCount] = useState(0);
@@ -34,8 +35,9 @@ export const App: React.FC = () => {
       }
     };
     fetchBadges();
+    window.addEventListener('asha-records-changed', fetchBadges);
     const timer = window.setInterval(fetchBadges, 60000);
-    return () => window.clearInterval(timer);
+    return () => { window.clearInterval(timer); window.removeEventListener('asha-records-changed', fetchBadges); };
   }, [currentTab]);
 
   useEffect(() => {
@@ -53,13 +55,17 @@ export const App: React.FC = () => {
   }, [currentTab]);
 
   const navigate = (tab: string) => {
+    if (tab !== 'voice') setVoiceLaunch(0);
     if (tab === 'voice' && currentTab === 'voice') window.dispatchEvent(new Event('asha-focus-voice'));
     window.location.hash = tab;
     setCurrentTab(tab);
   };
+  const openVoice = () => { navigate('voice'); setVoiceLaunch(value => value + 1); };
   useEffect(() => {
     const onHashChange = () => {
-      setCurrentTab(readTab());
+      const tab = readTab();
+      if (tab !== 'voice') setVoiceLaunch(0);
+      setCurrentTab(tab);
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
@@ -71,7 +77,7 @@ export const App: React.FC = () => {
       <Navigation
         currentTab={currentTab}
         onTabChange={(tab) => navigate(tab)}
-        onQuickVoiceClick={() => navigate('voice')}
+        onQuickVoiceClick={openVoice}
         activeOrdersCount={activeOrdersCount}
         pendingRemindersCount={pendingRemindersCount}
       />
@@ -81,10 +87,10 @@ export const App: React.FC = () => {
         {currentTab === 'dashboard' && (
           <HomePage
             onNavigate={(tab) => navigate(tab)}
-            onOpenVoice={() => navigate('voice')}
+            onOpenVoice={openVoice}
           />
         )}
-        {currentTab === 'voice' && <VoiceAssistantPage />}
+        {currentTab === 'voice' && <VoiceAssistantPage startListeningRequest={voiceLaunch} />}
         {currentTab === 'orders' && <OrdersPage />}
         {currentTab === 'customers' && <CustomersPage />}
         {currentTab === 'finance' && <FinancePage />}
@@ -97,10 +103,7 @@ export const App: React.FC = () => {
       <footer className="border-t border-borderSubtle bg-surface py-4 text-center text-xs text-textSecondary hidden sm:block">
         <div className="max-w-7xl mx-auto px-4 flex items-center justify-between">
           <p>
-            <strong>Asha</strong> — Their hands run the business. Their voice grows it.
-          </p>
-          <p className="text-textDisabled text-[11px]">
-            Wispr Hackathon Prototype • India Micro-Enterprise Intelligence
+            <strong>Asha</strong> — Aapke kaam ki saathi.
           </p>
         </div>
       </footer>

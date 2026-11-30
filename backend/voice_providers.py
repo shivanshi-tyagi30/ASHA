@@ -10,8 +10,11 @@ class SpeechUnavailable(Exception):
 
 
 def capabilities():
+    from ai_interpreter import interpreter_status
     return {
         'ai_configured': bool(os.getenv('OPENAI_API_KEY')),
+        'ai_model': os.getenv('OPENAI_MODEL') or 'gpt-4.1-mini',
+        'ai_connection': interpreter_status(),
         'cloud_speech_configured': bool(os.getenv('GOOGLE_TTS_API_KEY') or os.getenv('GOOGLE_APPLICATION_CREDENTIALS')),
         'fallback': 'browser',
     }

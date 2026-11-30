@@ -4,7 +4,8 @@ import json
 import re
 from typing import Optional
 from sqlalchemy.orm import Session
-from models import Order, Payment, Reminder, ConversationSession, PersonalisedVocabulary, BusinessProfile
+from models import Order, Payment, Reminder, ConversationSession, PersonalisedVocabulary, BusinessProfile, Customer
+from voice_details import without_details, spoken_name, save_customer_details
 from schemas import VoiceTurnResponse, rupees_to_paise, paise_to_rupees
 from conversational_engine import ConversationalEngine, normalize_multilingual_transcript, extract_money_amounts, resolve_relative_date
 from analytics_engine import get_current_kolkata_time, calculate_pricing_recommendation, get_daily_briefing, check_workload_capacity, simulate_what_if_pricing
@@ -185,6 +186,9 @@ class VoiceWorkflows:
                 return self.ask(session, 'wf_customer_dues', {'candidate_names': [c.name for c in candidates],
                     'prompt': 'choose_order'}, 'Which customer?', [c.name for c in candidates])
 
+        if (re.search(r'\b(customer|grahak)\b', normalized) and re.search(r'\b(add|save|naya|new|jodo|update|badal|naam)\b', normalized)
+                and not re.search(r'\b(order|suit|blouse|kurti|banana|delivery)\b', normalized)):
+            return self.customer_draft(session, text, {})
         if re.search(r'\b(remind|reminder|yaad|yaad dilana)\b', normalized):
             return self.prepare_date_action(session, text, {'action': 'reminder', 'message': text})
         if re.search(r'\b(reschedule|postpone|move.*delivery|delivery.*move|delivery.*badal|delivery.*shift|delivery.*change|date.*badal)\b', normalized):
@@ -317,31 +321,75 @@ class VoiceWorkflows:
                 return self.response(session, 'ask_refund', 'Please say the amount actually returned, up to the amount received.', 'awaiting_clarification')
             data['refund_amount_rupees'] = amounts[0]
             return self.draft(session, intent, data)
+        if intent == 'wf_customer':
+            return self.customer_draft(session, text, data)
         if intent == 'wf_order':
             return self.guided_order(session, text, data)
         if intent == 'wf_pricing':
             return self.guided_pricing(session, text, data)
         return None
 
+    def customer_draft(self, session, text, data):
+        name = spoken_name(without_details(text), bare=data.get('step') == 'customer')
+        if name:
+            data['customer_name'] = name
+        if not data.get('customer_name'):
+            data.update(step='customer', prompt='ask_customer')
+            return self.ask(session, 'wf_customer', data, 'What is the customer name?')
+        existing, _, candidates = self.engine._extract_customer(data['customer_name'] + ' ka')
+        if candidates:
+            data.update(step='customer', prompt='ask_customer')
+            return self.ask(session, 'wf_customer', data, 'Please say the full customer name.', [c.name for c in candidates])
+        if existing:
+            data.update(customer_name=existing.name, customer_id=existing.id)
+        matches = self.db.query(Customer).filter(Customer.name.ilike(data['customer_name'])).all()
+        if len(matches) > 1:
+            return self.response(session, 'unknown', 'More than one matching customer exists. Please give the full name.')
+        if matches:
+            data['customer_id'] = matches[0].id
+        return self.draft(session, 'wf_customer', data)
+
     def guided_order(self, session, text, data):
         step = data['step']
-        if step in ('customer', 'garment'):
-            clean = text.strip()
-            if len(clean) < 2 or len(clean) > 100:
-                return self.response(session, 'ask_' + step, 'Please tell me the name.', 'awaiting_clarification')
-            data[step] = clean
-            next_step = next((field for field in ('garment', 'amount', 'day') if field not in data), 'day')
-        elif step == 'amount':
-            amounts = extract_money_amounts(text)
-            if len(amounts) != 1:
-                return self.response(session, 'clarify_amount', 'Please give one agreed total price.', 'awaiting_clarification')
-            data['amount'] = amounts[0]
-            next_step = 'day'
-        else:
-            day = day_from(text)
-            if not day or day < now().date():
-                return self.response(session, 'ask_day', 'Which day is the delivery?', 'awaiting_clarification')
-            # Return to the established order draft, including customer disambiguation.
+        from ai_interpreter import interpret
+        plan = interpret(text, context={'task': 'order', 'waiting_for': step,
+            'known_fields': {key: data[key] for key in ('customer', 'garment', 'amount', 'advance', 'day') if key in data}})
+        clean = without_details(text).strip(' ,.')
+        # A reply can answer several questions at once. Only ask for what is missing.
+        garment, specs = self.engine._extract_garment_and_specs(clean, None)
+        if garment != 'Tailoring Work':
+            data['garment'] = garment
+            if specs and 'Standard' not in specs:
+                data['specifications'] = specs
+        amount, advance, _ = self.engine._extract_financials(clean)
+        if amount is not None:
+            data['amount'] = amount
+        if re.search(r'\b(advance|jama|peshgi|token)\b', clean, re.I):
+            data['advance'] = advance
+        day = day_from(clean)
+        if day and day >= now().date():
+            data['day'] = day.isoformat()
+        explicit = spoken_name(clean)
+        customer, candidate, _ = self.engine._extract_customer(clean)
+        name = explicit or (customer.name if customer else None)
+        if not name and step == 'customer':
+            name = spoken_name(clean, bare=True)
+            if not name and re.search(r'\b(?:ka|ki|ke)\b', clean, re.I):
+                name = candidate
+        if name:
+            data['customer'] = name
+        if plan and plan.action == 'order':
+            for key in ('customer', 'garment', 'amount', 'advance', 'specifications'):
+                value = getattr(plan, key)
+                if value is not None:
+                    data[key] = value
+            if plan.date_expression and day_from(plan.date_expression):
+                data['day'] = day_from(plan.date_expression).isoformat()
+        if step == 'garment' and 'garment' not in data and len(clean) >= 2 and not extract_money_amounts(clean):
+            data['garment'] = clean
+        next_step = next((key for key in ('customer', 'garment', 'amount', 'day') if data.get(key) is None), None)
+        if next_step is None:
+            day = dt.date.fromisoformat(data['day'])
             session.pending_intent = None
             session.confirmation_status = 'idle'
             session.missing_fields_json = json.dumps({'guided_delivery_day': day.isoformat()})
@@ -352,11 +400,11 @@ class VoiceWorkflows:
             if data.get('specifications'):
                 canonical += f", {data['specifications']}"
             response = self.engine.process_turn(canonical, session.id)
-            # Store the exact chosen date rather than a guessed relative fallback.
             if response.structured_preview:
                 payload = json.loads(session.extracted_fields_json)
                 payload['delivery_date'] = dt.datetime.combine(day, dt.time(18)).isoformat()
                 payload['delivery_day_display'] = day.strftime('%d %b %Y')
+                payload['_customer_details'] = data.get('_customer_details', {})
                 session.extracted_fields_json = json.dumps(payload)
                 self.db.commit()
                 response.structured_preview = payload
@@ -364,7 +412,7 @@ class VoiceWorkflows:
         if next_step == 'day' and data.get('day'):
             return self.guided_order(session, data['day'], {**data, 'step': 'day'})
         data.update(step=next_step, prompt='ask_' + next_step)
-        questions = {'garment': 'Which garment? For example, suit or blouse.', 'amount': 'What is the agreed total price?', 'day': 'Which day is the delivery?'}
+        questions = {'customer': 'Who is this order for?', 'garment': 'Which garment? For example, suit or blouse.', 'amount': 'What is the agreed total price?', 'day': 'Which day is the delivery?'}
         return self.ask(session, 'wf_order', data, questions[next_step], ['Suit', 'Blouse', 'Kurti'] if next_step == 'garment' else None)
 
     def whatif_question(self, session, data):
@@ -419,7 +467,7 @@ class VoiceWorkflows:
         return self.next_price_question(session, data)
 
     def next_price_question(self, session, data):
-        questions = {'garment': 'Which garment?', 'material': 'How much will the materials cost? Say zero if none.', 'hours': 'How many working hours?', 'rate': 'How much would you like to earn per working hour?'}
+        questions = {'customer': 'Who is this order for?', 'garment': 'Which garment?', 'material': 'How much will the materials cost? Say zero if none.', 'hours': 'How many working hours?', 'rate': 'How much would you like to earn per working hour?'}
         for field in ('garment', 'material', 'hours', 'rate'):
             if field not in data:
                 data.update(step=field, prompt='ask_' + field)
@@ -449,7 +497,15 @@ class VoiceWorkflows:
             return self.response(session, 'clarification_required', 'Please answer the question first.', 'awaiting_clarification')
         data = json.loads(session.extracted_fields_json or '{}')
         intent = session.pending_intent
-        if intent == 'wf_profile':
+        if intent == 'wf_customer':
+            customer = self.db.get(Customer, data['customer_id']) if data.get('customer_id') else None
+            if customer is None:
+                customer = Customer(name=data['customer_name'])
+                self.db.add(customer)
+                self.db.flush()
+            save_customer_details(self.db, customer, data)
+            data['customer_id'] = customer.id
+        elif intent == 'wf_profile':
             profile = self.db.query(BusinessProfile).first()
             if not profile:
                 profile = BusinessProfile(business_name='My business', owner_name='Owner')

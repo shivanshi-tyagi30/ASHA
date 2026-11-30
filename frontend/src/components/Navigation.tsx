@@ -57,9 +57,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               <span className="font-bold text-lg text-textPrimary tracking-tight">
                 Asha
               </span>
-              <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded-chip bg-accent-subtle text-accent whitespace-nowrap">
-                Voice AI
-              </span>
+
             </div>
           </div>
 
@@ -94,8 +92,8 @@ export const Navigation: React.FC<NavigationProps> = ({
             })}
           </nav>
 
-          {/* Quick Voice Launch Button */}
-          <div className="flex items-center space-x-2 flex-shrink-0 ml-2">
+          {/* Quick voice entry on other pages; home already has the main microphone. */}
+          {currentTab !== 'dashboard' && <div className="flex items-center space-x-2 flex-shrink-0 ml-2">
             <button
               onClick={onQuickVoiceClick}
               className="flex items-center space-x-1.5 bg-accent hover:bg-accent-pressed text-onAccent px-3.5 py-2 rounded-control text-xs sm:text-sm font-semibold shadow-subtle transition-colors active:scale-[0.98] whitespace-nowrap"
@@ -104,7 +102,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               <Mic className="w-4 h-4 flex-shrink-0" />
               <span className="hidden sm:inline">{t('Speak', 'बोलिए', 'Boliye')}</span>
             </button>
-          </div>
+          </div>}
         </div>
       </div>
 

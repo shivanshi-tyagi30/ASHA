@@ -82,6 +82,8 @@ def present(response: VoiceTurnResponse, language: str) -> VoiceTurnResponse:
             text = (f'{name}: work finished. {p["labour_hours"]} hours; materials ₹{money(p["material_expense_rupees"])}. {yes}', f'{name}: काम पूरा। {p["labour_hours"]} घंटे लगे। सामान का खर्च {money(p["material_expense_rupees"])} रुपये। {yes}', f'{name}: kaam poora. {p["labour_hours"]} ghante; samaan ₹{money(p["material_expense_rupees"])}. {yes}')[index]
         elif 'amount_rupees' in p:
             text = (f'Expense: ₹{money(p["amount_rupees"])}. {yes}', f'खर्च: {money(p["amount_rupees"])} रुपये। {yes}', f'Kharch: ₹{money(p["amount_rupees"])}. {yes}')[index]
+        elif intent == 'wf_customer':
+            text = (f'Customer: {name}. {yes}', f'ग्राहक: {name}। {yes}', f'Customer: {name}. {yes}')[index]
         elif intent == 'learn_vocabulary':
             text = (f'Remember “{p.get("term") }” as “{p.get("description")}”?', f'“{p.get("term")}” का मतलब “{p.get("description")}” याद रख लूँ?', f'“{p.get("term")}” ka matlab “{p.get("description")}” yaad rakh loon?')[index]
         elif intent in ('wf_reminder', 'wf_reschedule'):
@@ -93,10 +95,25 @@ def present(response: VoiceTurnResponse, language: str) -> VoiceTurnResponse:
             text = f'{label}: {money(p["value"])}. {yes}'
         elif intent == 'wf_cancel_order':
             text = (f'Cancel {name}\'s order {p.get("order_number")}? Returned: ₹{money(p.get("refund_amount_rupees"))}. This does not send money.', f'{name} का काम {p.get("order_number")} रद्द कर दूँ? वापस दिए: {money(p.get("refund_amount_rupees"))} रुपये। इससे पैसे नहीं भेजे जाएँगे।', f'{name} ka kaam {p.get("order_number")} radd kar doon? Wapas diye: ₹{money(p.get("refund_amount_rupees"))}. Isse paise nahi bheje jayenge.')[index]
+        if text and (p.get('customer_address') or p.get('customer_phone') or p.get('spoken_measurements')):
+            details = []
+            if p.get('customer_address'):
+                details.append(('Address: ', 'पता: ', 'Pata: ')[index] + p['customer_address'])
+            if p.get('customer_phone'):
+                details.append(('Phone: ', 'फ़ोन: ', 'Phone: ')[index] + p['customer_phone'])
+            labels = {'bust': 'छाती', 'waist': 'कमर', 'hips': 'कूल्हे', 'length': 'लंबाई', 'shoulder': 'कंधा', 'sleeves': 'आस्तीन', 'neck_front': 'आगे का गला', 'neck_back': 'पीछे का गला', 'armhole': 'मोरी', 'inseam': 'इनसीम'}
+            for field, value in p.get('spoken_measurements', {}).items():
+                label = labels.get(field, field) if language == 'Hindi' else field.replace('_', ' ')
+                details.append(f'{label}: {money(value)} ' + ('इंच' if language == 'Hindi' else 'inch'))
+            text = text.removesuffix(yes).strip() + ' ' + '; '.join(details) + '. ' + yes
         if text:
             response.suggested_quick_replies = [('Yes, save', 'हाँ, सेव कर दो', 'Haan, save kar do')[index], ('No, don’t save', 'मत सेव करो', 'Mat save karo')[index]]
     elif response.state == 'success':
-        if intent.startswith('wf_'):
+        if intent == 'create_order_success':
+            text = (f'Saved {name}’s {p.get("garment_type", "order")}. You can see it in Customers and Pending work.', f'{name} का {p.get("garment_type", "काम")} सेव हो गया। ग्राहक और बाकी काम में देख सकती हैं।', f'{name} ka {p.get("garment_type", "kaam")} save ho gaya. Grahak aur baaki kaam mein dekh sakti hain.')[index]
+        elif intent == 'wf_customer_success':
+            text = (f'{name}’s details are saved in Customers.', f'{name} की जानकारी ग्राहक में सेव हो गई।', f'{name} ki jaankari Grahak mein save ho gayi.')[index]
+        elif intent.startswith('wf_'):
             text = {'wf_reminder_success': ('Reminder saved. It will appear inside Asha; no customer message has been sent.', 'याद दिलाने का समय सेव हुआ। यह आशा में दिखेगा। ग्राहक को कोई संदेश नहीं भेजा।', 'Yaad dilane ka samay save hua. Yeh Asha mein dikhega. Customer ko koi message nahi bheja.'),
                 'wf_reschedule_success': ('Delivery date changed.', 'डिलीवरी की तारीख बदल दी।', 'Delivery ki tareekh badal di.'),
                 'wf_cancel_order_success': ('Order cancelled. No money was sent.', 'काम रद्द कर दिया। कोई पैसा नहीं भेजा।', 'Kaam radd kar diya. Koi paisa nahi bheja.')}.get(intent, ('Saved.', 'सेव हो गया।', 'Save ho gaya.'))[index]
@@ -153,5 +170,7 @@ def present(response: VoiceTurnResponse, language: str) -> VoiceTurnResponse:
         if language == 'Hinglish':
             hindi = present(response.model_copy(deep=True), 'Hindi')
             response.speech_text = hindi.speech_text
+        elif p.get('customer_phone'):
+            response.speech_text = response.speech_text.replace(p['customer_phone'], ', '.join(p['customer_phone']))
     response.language = language
     return response

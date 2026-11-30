@@ -637,11 +637,14 @@ def get_dashboard_summary(db: Session) -> DashboardStatsResponse:
 
     # Priority tasks
     priority_tasks = []
-    for o in db.query(Order).filter(Order.status == "pending").order_by(Order.delivery_date.asc()).limit(4).all():
+    for o in db.query(Order).filter(Order.status.in_(["pending", "in_progress"])).order_by(Order.delivery_date.asc()).limit(4).all():
         priority_tasks.append({
             "id": o.id,
             "order_number": o.order_number,
             "title": f"Complete {o.customer.name}'s {o.garment_type}",
+            "customer_name": o.customer.name,
+            "garment_type": o.garment_type,
+            "delivery_date": o.delivery_date.isoformat(),
             "due_date": o.delivery_date.strftime("%d %b"),
             "status": o.status,
             "dues": paise_to_rupees(o.remaining_dues_paise),

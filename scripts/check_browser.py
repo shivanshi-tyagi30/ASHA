@@ -106,13 +106,14 @@ with sync_playwright() as playwright:
             abort() {}
         };
     """)
+    page.evaluate("localStorage.setItem('asha.draft.v1.voiceConversation', 'false')")
     page.reload()
     voice_requests = []
     page.on('request', lambda request: voice_requests.append(request.url) if '/voice/turn' in request.url else None)
     page.get_by_role('button', name='Start browser voice recording', exact=True).click()
     expect(page.locator('#voiceInput')).to_have_value('Neha Sharma ka suit 850')
     assert not voice_requests
-    print('PASS: simulated dictation end fills the input without automatic submission', flush=True)
+    print('PASS: simulated dictation end fills the input in optional manual-send mode', flush=True)
 
     assert page.locator('main > div').evaluate('e => getComputedStyle(e).animationName') == 'none'
     page.evaluate('window.scrollTo(0, 0)')

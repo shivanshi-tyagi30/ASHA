@@ -26,7 +26,7 @@ The application uses the design palette declared in [theme.md](theme.md). See [W
 - **Analytics Engine**: Deterministic financial intelligence (earnings per hour, underpricing alerts, capacity planning, ₹950 pricing formula, what-if simulations)
 - **Voice Pipeline**: Wispr Flow dictation integration instructions + Web Speech Recognition fallback + Web Speech Synthesis audio playback with separate display and speech text
 - **Data Export**: OpenPyXL multi-sheet Excel generator (.xlsx)
-- **Testing**: Automated pytest suite (`pytest backend/tests/`) covering 77 regression tests
+- **Testing**: Automated pytest suite (`pytest backend/tests/`) covering 91 regression tests
 
 ---
 
@@ -204,7 +204,7 @@ python -m pytest backend/tests/ -q --disable-warnings
 ```
 Tests use an automatically created disposable SQLite database. They do not reset your development database.
 
-The reviewed branch passes **77 backend tests**, the TypeScript/production build, and browser checks of the main Neha workflow. Lint completes with warnings; Python emits deprecation warnings. Guided workflows are deterministic; optional GPT intent extraction is guarded and requires a key. Live provider quality is not covered by the offline test results. See [WORKING_STATUS.md](WORKING_STATUS.md) for the full verification scope and unresolved features.
+The reviewed branch passes **91 backend tests**, the TypeScript/production build, and browser checks of the main Neha workflow. Lint completes with warnings; Python emits deprecation warnings. Guided workflows are deterministic; optional GPT intent extraction is guarded and requires a key. Live provider quality is not covered by the offline test results. See [WORKING_STATUS.md](WORKING_STATUS.md) for the full verification scope and unresolved features.
 
 With the backend and Vite running against a disposable fictional database, run the browser checks:
 ```bash
