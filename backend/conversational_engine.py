@@ -544,9 +544,21 @@ class ConversationalEngine:
         if self._is_retrieval_query(transcript_lower):
             return self._handle_retrieval_query(session, transcript)
 
-        # 11. Universal Order Creation / Quotes (Any customer, any garment, any amount)
-        # Handles "sunita ga gala 450", "babita 600", "monika blouse 450", "anita lehenga 2500 advance 1000", "pant shirt 900 rohit", etc.
-        if len(amounts) > 0 or any(g[0].lower() in transcript_lower for g in GARMENT_PATTERNS) or "banana" in transcript_lower or "order" in transcript_lower:
+        # 11. Universal Order Creation / Quotes (Any customer, any garment, any service, any amount)
+        # Handles "sunita ga gala 450", "sunita ka gala", "babita 600", "monika blouse 450", "anita lehenga", "fall piko", etc.
+        has_garment = any(any(re.search(p, transcript_lower) for p in pats) for _, pats in GARMENT_PATTERNS)
+        has_service = any(any(re.search(p, transcript_lower) for p in pats) for _, pats in SERVICE_PATTERNS)
+        cust_match, new_c, _ = self._extract_customer(transcript)
+        has_customer = bool(cust_match or new_c)
+
+        if (
+            len(amounts) > 0
+            or has_garment
+            or has_service
+            or "banana" in transcript_lower
+            or "order" in transcript_lower
+            or (has_customer and any(w in transcript_lower for w in ["ka", "ki", "ke", "ko", "se", "wala", "wali", "wale"]))
+        ):
             return self._handle_order_creation_or_repeat(session, transcript)
 
         # 12. Fallback / General help
