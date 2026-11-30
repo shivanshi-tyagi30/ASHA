@@ -1,15 +1,15 @@
 export interface CustomerMeasurement {
-  bust?: number;
-  waist?: number;
-  hips?: number;
-  length?: number;
-  shoulder?: number;
-  sleeves?: number;
-  neck_front?: number;
-  neck_back?: number;
-  armhole?: number;
-  inseam?: number;
-  custom_json?: string;
+  bust?: number | null;
+  waist?: number | null;
+  hips?: number | null;
+  length?: number | null;
+  shoulder?: number | null;
+  sleeves?: number | null;
+  neck_front?: number | null;
+  neck_back?: number | null;
+  armhole?: number | null;
+  inseam?: number | null;
+  custom_json?: string | null;
 }
 
 export interface CustomerPreference {
@@ -139,6 +139,7 @@ export interface DailyBriefing {
 }
 
 export interface DashboardStats {
+  business_name?: string;
   today_deliveries_count: number;
   active_orders_count: number;
   overdue_orders_count: number;
@@ -196,6 +197,8 @@ export interface UnderpricingAlert {
 }
 
 export interface CapacityCheckResponse {
+  sufficient_data?: boolean;
+  assumptions?: string[];
   can_fulfill: boolean;
   target_date: string;
   available_hours_until_target: number;
@@ -220,6 +223,7 @@ export interface PricingRecommendationResponse {
 }
 
 export interface WhatIfResponse {
+  sufficient_data?: boolean;
   garment_type: string;
   current_price_rupees: number;
   new_price_rupees: number;
@@ -253,6 +257,7 @@ export interface RetentionMetrics {
 }
 
 export interface VoiceTurnResponse {
+  language?: string;
   session_id: string;
   display_text: string;
   speech_text: string;

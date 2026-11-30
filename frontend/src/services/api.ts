@@ -18,7 +18,7 @@ import {
   DailyBriefing,
 } from '../types';
 // Use Vite's proxy in development and the same-origin /api route in staging.
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
 
 async function voiceError(res: Response): Promise<never> {
   const body = await res.json().catch(() => ({}));
@@ -27,9 +27,15 @@ async function voiceError(res: Response): Promise<never> {
 }
 
 export const api = {
+  getSpokenBriefing: async (language: string): Promise<VoiceTurnResponse> => {
+    const res = await fetch(`${API_BASE}/voice/briefing?language=${encodeURIComponent(language)}`);
+    if (!res.ok) throw new Error('Briefing unavailable');
+    return res.json();
+  },
   // Voice Assistant
-  voiceTurn: async (userTranscript: string, sessionId?: string, language?: string, requestId?: string): Promise<VoiceTurnResponse> => {
+  voiceTurn: async (userTranscript: string, sessionId?: string, language?: string, requestId?: string, signal?: AbortSignal): Promise<VoiceTurnResponse> => {
     const res = await fetch(`${API_BASE}/voice/turn`, {
+      signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -43,14 +49,16 @@ export const api = {
     return res.json();
   },
 
-  voiceConfirm: async (sessionId: string, confirmed: boolean, overrides?: Record<string, any>, requestId?: string): Promise<VoiceTurnResponse> => {
+  voiceConfirm: async (sessionId: string, confirmed: boolean, overrides?: Record<string, any>, requestId?: string, language?: string, signal?: AbortSignal): Promise<VoiceTurnResponse> => {
     const res = await fetch(`${API_BASE}/voice/confirm`, {
+      signal,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         session_id: sessionId,
         request_id: requestId,
         confirmed,
+        preferred_language: language,
         overrides,
       }),
     });

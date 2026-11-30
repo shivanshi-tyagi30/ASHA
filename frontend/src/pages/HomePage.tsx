@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import {
   Calendar,
   Clock,
@@ -20,6 +20,7 @@ import {
 import { api } from '../services/api';
 import { speechService } from '../services/speech';
 import { DashboardStats } from '../types';
+import { useLanguage, words } from '../services/preferences';
 
 interface HomePageProps {
   onNavigate: (tab: string) => void;
@@ -27,6 +28,9 @@ interface HomePageProps {
 }
 
 export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) => {
+  const [language] = useLanguage();
+  const t = (en: string, hi: string, hinglish: string) => words(language, en, hi, hinglish);
+  useEffect(() => () => speechService.stopSpeaking(), []);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -49,24 +53,34 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
     }
   };
 
-  const handlePlayBriefing = () => {
+  const briefingGeneration = useRef(0);
+  useEffect(() => () => { briefingGeneration.current++; }, []);
+
+  const handlePlayBriefing = async () => {
     if (!stats?.daily_briefing?.speech_text) return;
     if (isPlayingBriefing) {
+      briefingGeneration.current++;
       speechService.stopSpeaking();
       setIsPlayingBriefing(false);
       return;
     }
     setIsPlayingBriefing(true);
-    speechService.speak(stats.daily_briefing.speech_text, 1.0, () => {
+    const generation = ++briefingGeneration.current;
+    try {
+      const briefing = await api.getSpokenBriefing(language);
+      if (generation !== briefingGeneration.current) return;
+      speechService.speak(briefing.speech_text, 1.0, () => setIsPlayingBriefing(false), language);
+    } catch {
       setIsPlayingBriefing(false);
-    });
+      setError(t('Could not load your briefing. Please try again.', 'हिसाब सुनाने में परेशानी हुई। फिर कोशिश कीजिए।', 'Hisaab sunane mein pareshani hui. Phir koshish karein.'));
+    }
   };
 
   if (loading) {
     return (
       <div className="max-w-7xl mx-auto px-4 py-12 text-center text-textSecondary">
         <div className="w-8 h-8 border-2 border-accent border-t-transparent rounded-full animate-spin mx-auto mb-3" />
-        <p className="text-sm font-medium">Loading live business records from database...</p>
+        <p className="text-sm font-medium">{t('Loading your work…', 'आपका काम देख रही हूँ…', 'Aapka kaam dekh rahi hoon…')}</p>
       </div>
     );
   }
@@ -96,7 +110,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
             {stats.daily_briefing.greeting}
           </h1>
           <p className="text-sm text-textSecondary mt-1">
-            {stats.daily_briefing.date_str} • Asha Tailoring Studio • Hinglish Voice Active
+            {stats.daily_briefing.date_str} • {stats.business_name || 'Asha'}
           </p>
         </div>
 
@@ -120,7 +134,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
           <div className="flex items-center space-x-2 text-accent font-semibold text-sm">
             <Sparkles className="w-4 h-4 flex-shrink-0" />
-            <span>Daily Business Audio Briefing</span>
+            <span>{t('Listen to today’s work', 'आज का काम सुनिए', 'Aaj ka kaam suniye')}</span>
           </div>
           <button
             onClick={handlePlayBriefing}
@@ -193,7 +207,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
           className="bg-surface rounded-card p-5 border border-borderSubtle shadow-subtle hover:border-accent/40 cursor-pointer transition-colors"
         >
           <div className="flex items-center justify-between text-textSecondary text-xs font-medium mb-2">
-            <span>Today's Deliveries</span>
+            <span>{t('Deliveries today', 'आज की डिलीवरी', 'Aaj ki delivery')}</span>
             <Calendar className="w-4 h-4 text-accent" />
           </div>
           <div className="text-2xl font-bold text-textPrimary">{stats.today_deliveries_count}</div>
@@ -212,7 +226,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
           }`}
         >
           <div className="flex items-center justify-between text-textSecondary text-xs font-medium mb-2">
-            <span>Overdue Orders</span>
+            <span>{t('Late work', 'देर वाले काम', 'Der wale kaam')}</span>
             <AlertCircle className={`w-4 h-4 ${stats.overdue_orders_count > 0 ? 'text-error' : 'text-textDisabled'}`} />
           </div>
           <div className={`text-2xl font-bold ${stats.overdue_orders_count > 0 ? 'text-error' : 'text-textPrimary'}`}>
@@ -227,7 +241,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
           className="bg-surface rounded-card p-5 border border-borderSubtle shadow-subtle hover:border-accent/40 cursor-pointer transition-colors"
         >
           <div className="flex items-center justify-between text-textSecondary text-xs font-medium mb-2">
-            <span>Pending Payments</span>
+            <span>{t('Money to collect', 'लेने वाले पैसे', 'Lene wale paise')}</span>
             <IndianRupee className="w-4 h-4 text-warning" />
           </div>
           <div className="text-2xl font-bold text-textPrimary">
@@ -242,7 +256,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
           className="bg-surface rounded-card p-5 border border-borderSubtle shadow-subtle hover:border-accent/40 cursor-pointer transition-colors"
         >
           <div className="flex items-center justify-between text-textSecondary text-xs font-medium mb-2">
-            <span>Earnings After Costs</span>
+            <span>{t('Left after recorded costs', 'दर्ज खर्च के बाद बचत', 'Darj kharch ke baad bachat')}</span>
             <TrendingUp className="w-4 h-4 text-success" />
           </div>
           <div className="text-2xl font-bold text-success">
@@ -303,7 +317,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
         {/* Priority Tasks Checklist */}
         <div className="bg-surface rounded-card p-5 border border-borderSubtle shadow-subtle">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-base font-semibold text-textPrimary">Priority Action Items</h2>
+            <h2 className="text-base font-semibold text-textPrimary">{t('Do these first', 'पहले ये काम कीजिए', 'Pehle yeh kaam karein')}</h2>
             <button
               onClick={() => onNavigate('reminders')}
               className="text-xs font-medium text-accent hover:underline"
@@ -345,7 +359,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate, onOpenVoice }) =
         {/* Growth Recommendations & Insights */}
         <div className="bg-surface rounded-card p-5 border border-borderSubtle shadow-subtle">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-base font-semibold text-textPrimary">Asha Growth Recommendations</h2>
+            <h2 className="text-base font-semibold text-textPrimary">{t('Ideas to earn better', 'कमाई बढ़ाने के सुझाव', 'Kamai badhane ke sujhaav')}</h2>
             <button
               onClick={() => onNavigate('analytics')}
               className="text-xs font-medium text-accent hover:underline"

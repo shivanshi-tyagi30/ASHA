@@ -15,6 +15,7 @@ import {
   MessageCircle,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { useLanguage, words } from '../services/preferences';
 import {
   CategoryProfitability,
   UnderpricingAlert,
@@ -25,6 +26,8 @@ import {
 } from '../types';
 
 export const AnalyticsPage: React.FC = () => {
+  const [language] = useLanguage();
+  const t = (en: string, hi: string, hinglish: string) => words(language, en, hi, hinglish);
   const [profitability, setProfitability] = useState<CategoryProfitability[]>([]);
   const [underpricingAlerts, setUnderpricingAlerts] = useState<UnderpricingAlert[]>([]);
   const [retention, setRetention] = useState<RetentionMetrics | null>(null);
@@ -118,7 +121,7 @@ export const AnalyticsPage: React.FC = () => {
       {/* Header */}
       <div>
         <h1 className="text-2xl font-bold text-textPrimary tracking-tight">
-          Business Intelligence &amp; Growth Studio
+          {t('Earn better', 'कमाई बढ़ाइए', 'Kamai badhayein')}
         </h1>
         <p className="text-sm text-textSecondary">
           Deterministic profit yields, capacity scheduling, dynamic pricing formulas, and retention insights
@@ -271,10 +274,12 @@ export const AnalyticsPage: React.FC = () => {
             }`}
           >
             <div className="flex items-center space-x-2 font-bold text-sm mb-2">
-              {capacityResult.can_fulfill ? (
+              {capacityResult.sufficient_data === false ? (
+                <><AlertTriangle className="w-5 h-5 text-warning" /><span className="text-warning">Please add the missing work hours before estimating</span></>
+              ) : capacityResult.can_fulfill ? (
                 <>
                   <CheckCircle2 className="w-5 h-5 text-success" />
-                  <span className="text-success">Haan, Ho Jayega! (Order Can Be Fulfilled)</span>
+                  <span className="text-success">Looks possible based on recorded hours — an estimate</span>
                 </>
               ) : (
                 <>
@@ -287,15 +292,15 @@ export const AnalyticsPage: React.FC = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-surface p-3 rounded border border-borderSubtle my-2 text-center">
               <div>
                 <span className="text-textSecondary text-[10px] block">Available Hours</span>
-                <span className="font-bold text-textPrimary text-sm">{capacityResult.available_hours_until_target}h</span>
+                <span className="font-bold text-textPrimary text-sm">{capacityResult.sufficient_data === false ? '—' : `${capacityResult.available_hours_until_target}h`}</span>
               </div>
               <div>
                 <span className="text-textSecondary text-[10px] block">Committed Backlog</span>
-                <span className="font-bold text-textPrimary text-sm">{capacityResult.committed_pending_hours}h</span>
+                <span className="font-bold text-textPrimary text-sm">{capacityResult.sufficient_data === false ? '—' : `${capacityResult.committed_pending_hours}h`}</span>
               </div>
               <div>
                 <span className="text-textSecondary text-[10px] block">New Order Load</span>
-                <span className="font-bold text-accent text-sm">{capacityResult.new_order_estimated_hours}h</span>
+                <span className="font-bold text-accent text-sm">{capacityResult.sufficient_data === false ? '—' : `${capacityResult.new_order_estimated_hours}h`}</span>
               </div>
               <div>
                 <span className="text-textSecondary text-[10px] block">Net Hours Balance</span>
@@ -304,13 +309,12 @@ export const AnalyticsPage: React.FC = () => {
                     capacityResult.remaining_hours_surplus_or_deficit >= 0 ? 'text-success' : 'text-error'
                   }`}
                 >
-                  {capacityResult.remaining_hours_surplus_or_deficit > 0 ? '+' : ''}
-                  {capacityResult.remaining_hours_surplus_or_deficit}h
+                  {capacityResult.sufficient_data === false ? '—' : `${capacityResult.remaining_hours_surplus_or_deficit > 0 ? '+' : ''}${capacityResult.remaining_hours_surplus_or_deficit}h`}
                 </span>
               </div>
             </div>
 
-            <p className="mt-2 text-textSecondary">{capacityResult.explanation}</p>
+            <p className="mt-2 text-textSecondary">{capacityResult.explanation} {capacityResult.assumptions?.join(' ')}</p>
           </div>
         )}
       </div>

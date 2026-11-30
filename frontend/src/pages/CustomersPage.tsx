@@ -15,9 +15,13 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { useLanguage, words } from '../services/preferences';
+import { useDialog } from '../components/useDialog';
 import { Customer, CustomerDetail } from '../types';
 
 export const CustomersPage: React.FC = () => {
+  const [language] = useLanguage();
+  const t = (en: string, hi: string, hinglish: string) => words(language, en, hi, hinglish);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
   const [customerDetail, setCustomerDetail] = useState<CustomerDetail | null>(null);
@@ -32,16 +36,18 @@ export const CustomersPage: React.FC = () => {
     phone: '',
     address: '',
     notes: '',
-    bust: 36,
-    waist: 30,
-    hips: 38,
-    length: 40,
-    sleeves: 7,
+    bust: null as number | null,
+    waist: null as number | null,
+    hips: null as number | null,
+    length: null as number | null,
+    sleeves: null as number | null,
   });
 
   // Edit measurements mode
   const [isEditingMeas, setIsEditingMeas] = useState(false);
   const [measForm, setMeasForm] = useState<Record<string, any>>({});
+
+  useDialog(showCreateModal, () => { setShowCreateModal(false); });
 
   useEffect(() => {
     loadCustomers();
@@ -93,6 +99,7 @@ export const CustomersPage: React.FC = () => {
           sleeves: newCustomer.sleeves,
         },
       });
+      setNewCustomer({ name: '', phone: '', address: '', notes: '', bust: null, waist: null, hips: null, length: null, sleeves: null });
       setShowCreateModal(false);
       setSearchQuery('');
       loadCustomers();
@@ -119,9 +126,9 @@ export const CustomersPage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-textPrimary tracking-tight">Customer Directory &amp; Measurements</h1>
+          <h1 className="text-2xl font-bold text-textPrimary tracking-tight">{t('Customers and measurements', 'ग्राहक और नाप', 'Grahak aur naap')}</h1>
           <p className="text-sm text-textSecondary">
-            Persistent profiles, historical prices, and current measurements separation
+            {t('Find a customer, their measurements and past work.', 'ग्राहक, उनके नाप और पिछला काम देखिए।', 'Grahak, unke naap aur pichhla kaam dekhiye.')}
           </p>
         </div>
 
@@ -130,7 +137,7 @@ export const CustomersPage: React.FC = () => {
           className="flex items-center space-x-2 bg-accent hover:bg-accent-pressed text-onAccent px-5 py-3 rounded-control text-sm font-semibold shadow-subtle transition-colors active:scale-[0.98]"
         >
           <Plus className="w-4 h-4" />
-          <span>New Customer</span>
+          <span>{t('New customer', 'नया ग्राहक', 'Naya grahak')}</span>
         </button>
       </div>
 
@@ -163,6 +170,8 @@ export const CustomersPage: React.FC = () => {
                 return (
                   <div
                     key={c.id}
+                    role="button" tabIndex={0}
+                    onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); loadDetail(c.id); } }}
                     onClick={() => loadDetail(c.id)}
                     className={`p-4 rounded-control border cursor-pointer transition-colors ${
                       isSelected
@@ -275,14 +284,14 @@ export const CustomersPage: React.FC = () => {
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs bg-background p-4 rounded-control border border-borderSubtle">
                   {[
-                    { label: 'Bust', key: 'bust', def: 36 },
-                    { label: 'Waist', key: 'waist', def: 30 },
-                    { label: 'Hips', key: 'hips', def: 38 },
-                    { label: 'Length', key: 'length', def: 40 },
-                    { label: 'Shoulder', key: 'shoulder', def: 14.5 },
-                    { label: 'Sleeves', key: 'sleeves', def: 7 },
-                    { label: 'Front Neck', key: 'neck_front', def: 6.5 },
-                    { label: 'Armhole', key: 'armhole', def: 15 },
+                    { label: 'Bust', key: 'bust' },
+                    { label: 'Waist', key: 'waist' },
+                    { label: 'Hips', key: 'hips' },
+                    { label: 'Length', key: 'length' },
+                    { label: 'Shoulder', key: 'shoulder' },
+                    { label: 'Sleeves', key: 'sleeves' },
+                    { label: 'Front Neck', key: 'neck_front' },
+                    { label: 'Armhole', key: 'armhole' },
                   ].map((field) => (
                     <div key={field.key} className="bg-surface p-2.5 rounded border border-borderSubtle">
                       <span className="text-textSecondary text-[10px] uppercase font-semibold block">
@@ -291,16 +300,18 @@ export const CustomersPage: React.FC = () => {
                       {isEditingMeas ? (
                         <input
                           type="number"
-                          step="0.5"
-                          value={measForm[field.key] ?? field.def}
+                          step="any"
+                          aria-label={field.label}
+                          min="0.01"
+                          value={measForm[field.key] ?? ''}
                           onChange={(e) =>
-                            setMeasForm({ ...measForm, [field.key]: parseFloat(e.target.value) || 0 })
+                            setMeasForm({ ...measForm, [field.key]: e.target.value === '' ? null : Number(e.target.value) })
                           }
                           className="w-full border border-controlBorder rounded p-1 text-sm font-bold mt-1"
                         />
                       ) : (
                         <span className="text-sm font-bold text-textPrimary mt-0.5 block">
-                          {measForm[field.key] ? `${measForm[field.key]}"` : `${field.def}"`}
+                          {measForm[field.key] != null ? `${measForm[field.key]}"` : t('Not recorded', 'दर्ज नहीं है', 'Darj nahi hai')}
                         </span>
                       )}
                     </div>
@@ -322,12 +333,12 @@ export const CustomersPage: React.FC = () => {
 
       {/* New Customer Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
           <div className="bg-surface rounded-sheet max-w-md w-full p-6 shadow-2xl border border-borderSubtle">
-            <h2 className="text-xl font-bold text-textPrimary mb-4">Add New Customer Profile</h2>
+            <h2 className="text-xl font-bold text-textPrimary mb-4">{t('Add a customer', 'नया ग्राहक जोड़िए', 'Naya grahak jodiye')}</h2>
             <form onSubmit={handleCreateCustomer} className="space-y-3 text-xs">
               <div>
-                <label className="font-semibold text-textPrimary block mb-1">Full Name</label>
+                <label className="font-semibold text-textPrimary block mb-1">{t('Full name', 'पूरा नाम', 'Poora naam')}</label>
                 <input
                   type="text"
                   value={newCustomer.name}
@@ -350,7 +361,7 @@ export const CustomersPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="font-semibold text-textPrimary block mb-1">Address / Colony</label>
+                  <label className="font-semibold text-textPrimary block mb-1">{t('Address or area', 'पता या इलाका', 'Pata ya ilaaka')}</label>
                   <input
                     type="text"
                     value={newCustomer.address}
@@ -366,22 +377,25 @@ export const CustomersPage: React.FC = () => {
                 <div className="grid grid-cols-3 gap-2">
                   <input
                     type="number"
-                    value={newCustomer.bust}
-                    onChange={(e) => setNewCustomer({ ...newCustomer, bust: parseFloat(e.target.value) || 0 })}
+                    min="0.01" step="any"
+                    value={newCustomer.bust ?? ''}
+                    onChange={(e) => setNewCustomer({ ...newCustomer, bust: e.target.value === '' ? null : Number(e.target.value) })}
                     placeholder="Bust"
                     className="p-2 border border-controlBorder rounded text-center font-bold"
                   />
                   <input
                     type="number"
-                    value={newCustomer.waist}
-                    onChange={(e) => setNewCustomer({ ...newCustomer, waist: parseFloat(e.target.value) || 0 })}
+                    min="0.01" step="any"
+                    value={newCustomer.waist ?? ''}
+                    onChange={(e) => setNewCustomer({ ...newCustomer, waist: e.target.value === '' ? null : Number(e.target.value) })}
                     placeholder="Waist"
                     className="p-2 border border-controlBorder rounded text-center font-bold"
                   />
                   <input
                     type="number"
-                    value={newCustomer.length}
-                    onChange={(e) => setNewCustomer({ ...newCustomer, length: parseFloat(e.target.value) || 0 })}
+                    min="0.01" step="any"
+                    value={newCustomer.length ?? ''}
+                    onChange={(e) => setNewCustomer({ ...newCustomer, length: e.target.value === '' ? null : Number(e.target.value) })}
                     placeholder="Length"
                     className="p-2 border border-controlBorder rounded text-center font-bold"
                   />

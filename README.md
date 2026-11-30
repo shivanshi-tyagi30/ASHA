@@ -8,6 +8,8 @@ Asha transforms everyday spoken interactions into structured, persistent busines
 
 ---
 
+See [VOICE_GUIDE.md](VOICE_GUIDE.md) for the current voice journeys, language support, optional provider setup, and remaining limitations.
+
 ## 1. Architecture & Design Contract
 
 The application uses the design palette declared in [theme.md](theme.md). See [WORKING_STATUS.md](WORKING_STATUS.md) for verified behavior and remaining gaps. Existing page dimensions and layout are preserved.
@@ -24,7 +26,7 @@ The application uses the design palette declared in [theme.md](theme.md). See [W
 - **Analytics Engine**: Deterministic financial intelligence (earnings per hour, underpricing alerts, capacity planning, ₹950 pricing formula, what-if simulations)
 - **Voice Pipeline**: Wispr Flow dictation integration instructions + Web Speech Recognition fallback + Web Speech Synthesis audio playback with separate display and speech text
 - **Data Export**: OpenPyXL multi-sheet Excel generator (.xlsx)
-- **Testing**: Automated pytest suite (`pytest backend/tests/`) covering 33 regression tests
+- **Testing**: Automated pytest suite (`pytest backend/tests/`) covering 77 regression tests
 
 ---
 
@@ -202,7 +204,7 @@ python -m pytest backend/tests/ -q --disable-warnings
 ```
 Tests use an automatically created disposable SQLite database. They do not reset your development database.
 
-The reviewed branch passes **33 backend tests**, the TypeScript/production build, and browser checks of the main Neha workflow. Lint completes with warnings; Python emits deprecation warnings. This is a rule-based demo, not a completed GPT integration. See [WORKING_STATUS.md](WORKING_STATUS.md) for the full verification scope and unresolved features.
+The reviewed branch passes **77 backend tests**, the TypeScript/production build, and browser checks of the main Neha workflow. Lint completes with warnings; Python emits deprecation warnings. Guided workflows are deterministic; optional GPT intent extraction is guarded and requires a key. Live provider quality is not covered by the offline test results. See [WORKING_STATUS.md](WORKING_STATUS.md) for the full verification scope and unresolved features.
 
 With the backend and Vite running against a disposable fictional database, run the browser checks:
 ```bash
@@ -213,4 +215,4 @@ Use `CHROMIUM_PATH` for your installed Chromium executable, or install Playwrigh
 
 The frontend uses same-origin `/api` requests through Vite's existing development proxy. A separate API origin can be configured at build time using `VITE_API_BASE_URL`. For a deployed frontend, route `/api` to FastAPI or configure that variable appropriately. Inter is bundled locally rather than fetched from Google Fonts.
 
-Configuration variables must be exported into the server process; the backend does not automatically load `.env`. The optional AI/TTS entries in `.env.example` are planning placeholders, not implemented integrations.
+The backend loads the root `.env` while preserving existing process settings. Optional GPT intent extraction and Google Cloud TTS adapters are implemented; guided local workflows and browser speech remain available without those providers. Live provider validation requires usable credentials. See [VOICE_GUIDE.md](VOICE_GUIDE.md).

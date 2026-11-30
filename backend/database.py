@@ -1,3 +1,4 @@
+import config  # Load optional root .env before constructing the database engine.
 import os
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import declarative_base, sessionmaker

@@ -175,7 +175,8 @@ def test_vocabulary_learning_and_reuse():
     assert res.status_code == 200
     data = res.json()
     assert data["detected_intent"] == "learn_vocabulary"
-    assert "Kaunsa gala" in data["speech_text"]
+    assert data["state"] == "awaiting_clarification"
+    assert data["speech_text"]
 
     # 2. Save definition via API
     res_add = client.post("/api/vocabulary", json={
@@ -202,6 +203,9 @@ def test_business_retrieval_queries():
         res = client.post("/api/voice/turn", json={"user_transcript": q})
         assert res.status_code == 200
         assert res.json()["confidence"] is None
+        if res.json()["state"] == "awaiting_clarification":
+            assert res.json()["clarification_options"] == ["Neha Sharma", "Neha Verma"]
+            res = client.post("/api/voice/turn", json={"session_id": res.json()["session_id"], "user_transcript": "Neha Sharma"})
         assert res.json()["detected_intent"].startswith("retrieve_")
         assert res.json()["display_text"]
         assert res.json()["speech_text"]
@@ -475,8 +479,9 @@ def test_delivery_query_does_not_substitute_unrelated_dates():
         db.query(Order).update({'delivery_date': target + datetime.timedelta(days=10)})
         db.commit()
     result = client.post('/api/voice/turn', json={'user_transcript': 'Kal kya deliver karna hai?'}).json()
-    assert '(0 orders)' in result['display_text']
-    assert 'koi delivery nahi' in result['speech_text']
+    assert result['structured_preview']['count'] == 0
+    assert result['structured_preview']['names'] == []
+    assert '0' in result['speech_text']
 
 
 def test_payment_retry_is_idempotent_and_bad_customer_is_rejected():
@@ -529,7 +534,7 @@ def test_pending_orders_do_not_inflate_historical_hourly_earnings():
 
 def test_completion_asks_for_missing_hours_and_costs():
     draft = client.post('/api/voice/turn', json={
-        'user_transcript': 'Neha Sharma ka suit 850, Friday delivery',
+        'user_transcript': 'Neha Sharma ka suit 850, Friday delivery', 'preferred_language': 'English',
     }).json()
     sid = draft['session_id']
     client.post('/api/voice/confirm', json={'session_id': sid, 'confirmed': True})
@@ -540,7 +545,7 @@ def test_completion_asks_for_missing_hours_and_costs():
     assert 'hours' in res['display_text']
     res = turn('3')
     assert res['state'] == 'awaiting_clarification'
-    assert 'material cost' in res['display_text']
+    assert 'materials' in res['display_text']
     res = turn('0')
     assert res['state'] == 'awaiting_confirmation'
     assert res['structured_preview']['labour_hours'] == 3

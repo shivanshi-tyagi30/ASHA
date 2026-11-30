@@ -14,9 +14,13 @@ import {
   Receipt,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { useLanguage, words } from '../services/preferences';
+import { useDialog } from '../components/useDialog';
 import { Payment, Expense, Customer, Order } from '../types';
 
 export const FinancePage: React.FC = () => {
+  const [language] = useLanguage();
+  const t = (en: string, hi: string, hinglish: string) => words(language, en, hi, hinglish);
   const [summary, setSummary] = useState<any>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -43,6 +47,8 @@ export const FinancePage: React.FC = () => {
     description: '',
     amount_rupees: 150,
   });
+
+  useDialog(showPaymentModal || showExpenseModal, () => { setShowPaymentModal(false); setShowExpenseModal(false); });
 
   useEffect(() => {
     loadFinanceData();
@@ -115,7 +121,7 @@ export const FinancePage: React.FC = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-textPrimary tracking-tight">Financial Overview &amp; Cashflow</h1>
+          <h1 className="text-2xl font-bold text-textPrimary tracking-tight">{t('Your money', 'आपका हिसाब', 'Aapka hisaab')}</h1>
           <p className="text-sm text-textSecondary">
             Distinguishing booked value, actual cash in hand, material costs, and hourly earnings
           </p>
@@ -275,7 +281,7 @@ export const FinancePage: React.FC = () => {
 
       {/* Record Payment Modal */}
       {showPaymentModal && (
-        <div className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
           <div className="bg-surface rounded-sheet max-w-sm w-full p-6 shadow-2xl border border-borderSubtle">
             <h3 className="text-lg font-bold text-textPrimary mb-3">Record Received Payment</h3>
             <form onSubmit={handleRecordPayment} className="space-y-3 text-xs">
@@ -352,7 +358,7 @@ export const FinancePage: React.FC = () => {
 
       {/* Record Expense Modal */}
       {showExpenseModal && (
-        <div className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
           <div className="bg-surface rounded-sheet max-w-sm w-full p-6 shadow-2xl border border-borderSubtle">
             <h3 className="text-lg font-bold text-textPrimary mb-3">Record Workshop Expense</h3>
             <form onSubmit={handleRecordExpense} className="space-y-3 text-xs">

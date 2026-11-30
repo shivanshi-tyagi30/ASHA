@@ -17,10 +17,15 @@ import {
   Download,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { useLanguage, words } from '../services/preferences';
+import { setLanguage, setSpeechRate, Language } from '../services/preferences';
+import { useDialog } from '../components/useDialog';
 import { clearDraftStorage } from '../services/draftStorage';
 import { BusinessProfile } from '../types';
 
 export const SettingsPage: React.FC = () => {
+  const [language] = useLanguage();
+  const t = (en: string, hi: string, hinglish: string) => words(language, en, hi, hinglish);
   const [profile, setProfile] = useState<BusinessProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -29,6 +34,8 @@ export const SettingsPage: React.FC = () => {
   // Clear data confirmation modal
   const [showClearModal, setShowClearModal] = useState(false);
   const [clearInput, setClearInput] = useState('');
+
+  useDialog(showClearModal, () => { setShowClearModal(false); });
 
   useEffect(() => {
     loadSettings();
@@ -52,6 +59,8 @@ export const SettingsPage: React.FC = () => {
     try {
       setSaving(true);
       const updated = await api.updateProfile(profile);
+      if (['Hindi', 'English', 'Hinglish'].includes(profile.preferred_language)) setLanguage(profile.preferred_language as Language);
+      setSpeechRate(updated.voice_playback_speed);
       setProfile(updated);
       setSuccessMsg('Settings saved successfully!');
       setTimeout(() => setSuccessMsg(null), 3000);
@@ -103,7 +112,7 @@ export const SettingsPage: React.FC = () => {
     <div className="max-w-4xl mx-auto px-4 py-8 space-y-8 pb-24">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-textPrimary tracking-tight">Settings &amp; Data Ownership</h1>
+        <h1 className="text-2xl font-bold text-textPrimary tracking-tight">{t('Your preferences', 'आपकी पसंद', 'Aapki pasand')}</h1>
         <p className="text-sm text-textSecondary">
           Control your business profile, target hourly yields, voice output preferences, and data exports
         </p>
@@ -293,7 +302,7 @@ export const SettingsPage: React.FC = () => {
 
       {/* Clear Data Modal */}
       {showClearModal && (
-        <div className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
           <div className="bg-surface rounded-sheet max-w-sm w-full p-6 shadow-2xl border border-borderSubtle">
             <h3 className="text-base font-bold text-error mb-2 flex items-center space-x-1.5">
               <AlertTriangle className="w-5 h-5 text-error" />

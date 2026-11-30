@@ -1,4 +1,5 @@
 import React from 'react';
+import { useLanguage, words } from '../services/preferences';
 import {
   LayoutDashboard,
   Mic,
@@ -25,15 +26,17 @@ export const Navigation: React.FC<NavigationProps> = ({
   activeOrdersCount = 0,
   pendingRemindersCount = 0,
 }) => {
+  const [language] = useLanguage();
+  const t = (en: string, hi: string, hinglish: string) => words(language, en, hi, hinglish);
   const tabs = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'voice', label: 'Voice', icon: Mic, highlight: true },
-    { id: 'orders', label: 'Orders', icon: Scissors, badge: activeOrdersCount },
-    { id: 'customers', label: 'Customers', icon: Users },
-    { id: 'finance', label: 'Finance', icon: Wallet },
-    { id: 'analytics', label: 'Growth', icon: TrendingUp },
-    { id: 'reminders', label: 'Reminders', icon: Bell, badge: pendingRemindersCount },
-    { id: 'settings', label: 'Settings', icon: Settings },
+    { id: 'dashboard', label: t('Today', 'आज', 'Aaj'), icon: LayoutDashboard },
+    { id: 'voice', label: t('Speak', 'बोलिए', 'Boliye'), icon: Mic, highlight: true },
+    { id: 'orders', label: t('Orders', 'काम', 'Kaam'), icon: Scissors, badge: activeOrdersCount },
+    { id: 'customers', label: t('Customers', 'ग्राहक', 'Grahak'), icon: Users },
+    { id: 'finance', label: t('Money', 'हिसाब', 'Hisaab'), icon: Wallet },
+    { id: 'analytics', label: t('Earnings', 'कमाई', 'Kamai'), icon: TrendingUp },
+    { id: 'reminders', label: t('Reminders', 'याद', 'Yaad'), icon: Bell, badge: pendingRemindersCount },
+    { id: 'settings', label: t('Settings', 'पसंद', 'Pasand'), icon: Settings },
   ];
 
   return (
@@ -42,6 +45,8 @@ export const Navigation: React.FC<NavigationProps> = ({
         <div className="flex items-center justify-between h-16">
           {/* Brand Logo */}
           <div
+            role="button" tabIndex={0} aria-label="Asha home"
+            onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onTabChange('dashboard'); } }}
             className="flex items-center space-x-2.5 cursor-pointer flex-shrink-0 mr-2"
             onClick={() => onTabChange('dashboard')}
           >
@@ -97,7 +102,7 @@ export const Navigation: React.FC<NavigationProps> = ({
               title="Speak or open Asha Voice Assistant"
             >
               <Mic className="w-4 h-4 flex-shrink-0" />
-              <span className="hidden sm:inline">Boliye (Speak)</span>
+              <span className="hidden sm:inline">{t('Speak', 'बोलिए', 'Boliye')}</span>
             </button>
           </div>
         </div>
@@ -107,11 +112,11 @@ export const Navigation: React.FC<NavigationProps> = ({
       <div className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-surface border-t border-borderSubtle px-2 py-1 shadow-lg">
         <div className="grid grid-cols-5 gap-1 items-center">
           {[
-            { id: 'dashboard', label: 'Home', icon: LayoutDashboard },
-            { id: 'orders', label: 'Orders', icon: Scissors, badge: activeOrdersCount },
+            { id: 'dashboard', label: t('Home', 'घर', 'Ghar'), icon: LayoutDashboard },
+            { id: 'orders', label: t('Orders', 'काम', 'Kaam'), icon: Scissors, badge: activeOrdersCount },
             { id: 'voice', label: 'Speak', icon: Mic, isCenter: true },
-            { id: 'finance', label: 'Finance', icon: Wallet },
-            { id: 'analytics', label: 'Growth', icon: TrendingUp },
+            { id: 'finance', label: t('Money', 'हिसाब', 'Hisaab'), icon: Wallet },
+            { id: 'analytics', label: t('Earnings', 'कमाई', 'Kamai'), icon: TrendingUp },
           ].map((item) => {
             const Icon = item.icon;
             const isActive = currentTab === item.id;
@@ -125,7 +130,7 @@ export const Navigation: React.FC<NavigationProps> = ({
                   <div className="w-14 h-14 rounded-full bg-accent text-onAccent flex items-center justify-center shadow-lg active:scale-[0.98] transition-transform">
                     <Mic className="w-6 h-6" />
                   </div>
-                  <span className="text-[10px] font-semibold text-accent mt-1">Speak</span>
+                  <span className="text-[10px] font-semibold text-accent mt-1">{t('Speak', 'बोलिए', 'Boliye')}</span>
                 </button>
               );
             }

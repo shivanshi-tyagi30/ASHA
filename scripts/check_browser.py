@@ -12,6 +12,7 @@ with sync_playwright() as playwright:
         args=['--no-sandbox'],
     )
     context = browser.new_context(viewport={'width': 390, 'height': 844}, reduced_motion='reduce')
+    context.add_init_script("localStorage.setItem('asha.language', 'English')")
     page = context.new_page()
     errors = []
     page.on('pageerror', lambda error: errors.append(str(error)))
@@ -35,25 +36,25 @@ with sync_playwright() as playwright:
         page.get_by_role('button', name='Send message', exact=True).click()
 
     def confirm():
-        button = page.get_by_role('button', name='Haan, Save Kar Do (Confirm)', exact=True)
+        button = page.get_by_role('button', name='Yes, save', exact=True)
         expect(button).to_be_enabled()
         button.click()
-        expect(page.get_by_text('Review Before Saving to Database', exact=True)).to_have_count(0)
+        expect(page.get_by_text('Is this correct?', exact=True)).to_have_count(0)
 
     send('Neha ka Diwali wala suit phir se banana hai, full sleeves, ₹850, Saturday delivery, ₹300 advance mila hai.')
     page.get_by_role('button', name='Neha Sharma', exact=True).first.click()
-    expect(page.get_by_text('Review Before Saving to Database', exact=True)).to_be_visible()
+    expect(page.get_by_text('Is this correct?', exact=True)).to_be_visible()
     page.reload()
-    expect(page.get_by_text('Review Before Saving to Database', exact=True)).to_be_visible()
+    expect(page.get_by_text('Is this correct?', exact=True)).to_be_visible()
     print('PASS: draft and session survive reload', flush=True)
 
-    page.get_by_role('button', name='Edit Details', exact=True).click()
+    page.get_by_role('button', name='Change details', exact=True).click()
     page.get_by_label('Total amount in rupees').fill('900')
-    page.get_by_role('button', name='Done Editing', exact=True).click()
+    page.get_by_role('button', name='Done', exact=True).click()
     expect(page.get_by_text('₹900', exact=True)).to_be_visible()
-    page.get_by_role('button', name='Edit Details', exact=True).click()
+    page.get_by_role('button', name='Change details', exact=True).click()
     page.get_by_label('Total amount in rupees').fill('850')
-    page.get_by_role('button', name='Done Editing', exact=True).click()
+    page.get_by_role('button', name='Done', exact=True).click()
     print('PASS: Done Editing retains the edited fields', flush=True)
 
     # Simulate loss of the response AFTER the backend commits the confirmed order.
@@ -63,7 +64,7 @@ with sync_playwright() as playwright:
         route.abort('failed')
 
     page.route('**/api/voice/confirm', drop_confirmation_response)
-    page.get_by_role('button', name='Haan, Save Kar Do (Confirm)', exact=True).click()
+    page.get_by_role('button', name='Yes, save', exact=True).click()
     expect(page.get_by_role('button', name='Retry previous request', exact=True)).to_be_visible()
     page.unroute('**/api/voice/confirm')
     page.reload()
@@ -78,9 +79,9 @@ with sync_playwright() as playwright:
     send('Neha ka suit ho gaya, teen ghante lage aur ₹150 material mein kharch hue.')
     confirm()
     send('Neha ne ₹250 aur de diye.')
-    expect(page.get_by_text('Review Before Saving to Database', exact=True)).to_be_visible()
+    expect(page.get_by_text('Is this correct?', exact=True)).to_be_visible()
     send('Nahi, 200 tha')
-    expect(page.locator('main')).to_contain_text('Correction: 200')
+    expect(page.get_by_text('₹200', exact=True).last).to_be_visible()
     confirm()
     order = context.request.get(f'{base}/api/orders/{order_id}').json()
     payments = context.request.get(f'{base}/api/finance/payments').json()

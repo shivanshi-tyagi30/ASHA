@@ -66,6 +66,6 @@ With dependencies installed:
 npm run build
 ```
 
-The automated backend tests use their own temporary database. Typing and fictional order/payment workflows work without AI credentials. Wispr Flow must be installed separately to dictate through its shortcut/keyboard. Browser microphone support depends on the browser; Chrome or Edge is a useful first test. GPT reasoning and Google Cloud TTS are not connected yet.
+The automated backend tests use their own temporary database. Typing and fictional order/payment workflows work without AI credentials. Wispr Flow must be installed separately to dictate through its shortcut/keyboard. Browser microphone support depends on the browser; Chrome or Edge is a useful first test. Optional GPT extraction and Google Cloud TTS can be configured in the root `.env`; see VOICE_GUIDE.md. Without keys, the guided local demo and browser speech are available.
 
 Windows/macOS launch instructions are provided, but the launcher was executed and validated in Linux here. No page dimensions or layout were changed for local setup.

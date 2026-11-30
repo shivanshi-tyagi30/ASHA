@@ -47,3 +47,7 @@ Thumbs.db
 # Local development environment and demo data
 .venv/
 .local/
+
+# Local business data must never be committed
+*.db
+*.sqlite3

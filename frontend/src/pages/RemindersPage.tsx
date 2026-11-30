@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Bell,
   Calendar,
@@ -15,10 +15,15 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { useLanguage, words } from '../services/preferences';
+import { useDialog } from '../components/useDialog';
 import { speechService } from '../services/speech';
+import { getLanguage } from '../services/preferences';
 import { Reminder, DailyBriefing } from '../types';
 
 export const RemindersPage: React.FC = () => {
+  const [language] = useLanguage();
+  const t = (en: string, hi: string, hinglish: string) => words(language, en, hi, hinglish);
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [briefing, setBriefing] = useState<DailyBriefing | null>(null);
   const [loading, setLoading] = useState(true);
@@ -31,6 +36,8 @@ export const RemindersPage: React.FC = () => {
   const [newMessage, setNewMessage] = useState('');
   const [newDate, setNewDate] = useState(new Date().toISOString().split('T')[0]);
   const [newType, setNewType] = useState('custom');
+
+  useDialog(showModal, () => { setShowModal(false); });
 
   useEffect(() => {
     loadReminders();
@@ -67,17 +74,26 @@ export const RemindersPage: React.FC = () => {
     setTimeout(() => setCopiedId(null), 2500);
   };
 
-  const handlePlayBriefing = () => {
+  useEffect(() => () => speechService.stopSpeaking(), []);
+
+  const briefingGeneration = useRef(0);
+  useEffect(() => () => { briefingGeneration.current++; }, []);
+
+  const handlePlayBriefing = async () => {
     if (!briefing?.speech_text) return;
     if (isPlayingBriefing) {
+      briefingGeneration.current++;
       speechService.stopSpeaking();
       setIsPlayingBriefing(false);
       return;
     }
     setIsPlayingBriefing(true);
-    speechService.speak(briefing.speech_text, 1.0, () => {
-      setIsPlayingBriefing(false);
-    });
+    const generation = ++briefingGeneration.current;
+    try {
+      const reply = await api.getSpokenBriefing(getLanguage());
+      if (generation !== briefingGeneration.current) return;
+      speechService.speak(reply.speech_text, 1.0, () => setIsPlayingBriefing(false), getLanguage());
+    } catch { setIsPlayingBriefing(false); }
   };
 
   const handleCreateReminder = async (e: React.FormEvent) => {
@@ -103,7 +119,7 @@ export const RemindersPage: React.FC = () => {
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-textPrimary tracking-tight">Reminders &amp; Delivery Planning</h1>
+          <h1 className="text-2xl font-bold text-textPrimary tracking-tight">{t('Things to remember', 'याद रखने वाले काम', 'Yaad rakhne wale kaam')}</h1>
           <p className="text-sm text-textSecondary">
             Review delivery milestones and drafted customer payment follow-ups
           </p>
@@ -256,7 +272,7 @@ export const RemindersPage: React.FC = () => {
 
       {/* Add Custom Reminder Modal */}
       {showModal && (
-        <div className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
+        <div role="dialog" aria-modal="true" tabIndex={-1} className="fixed inset-0 z-50 bg-textPrimary/40 flex items-center justify-center p-4">
           <div className="bg-surface rounded-sheet max-w-sm w-full p-6 shadow-2xl border border-borderSubtle">
             <h3 className="text-base font-bold text-textPrimary mb-3">Add Reminder</h3>
             <form onSubmit={handleCreateReminder} className="space-y-3 text-xs">
