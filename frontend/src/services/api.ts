@@ -17,8 +17,17 @@ import {
   VoiceTurnResponse,
   DailyBriefing,
 } from '../types';
+const getApiBase = () => {
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname || '127.0.0.1';
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return `http://${host}:8000/api`;
+    }
+  }
+  return '/api';
+};
 
-const API_BASE = '/api';
+const API_BASE = getApiBase();
 
 export const api = {
   // Voice Assistant

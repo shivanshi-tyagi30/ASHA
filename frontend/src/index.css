@@ -1,28 +1,43 @@
 @import "tailwindcss";
-@config "../tailwind.config.js";
+
+@theme {
+  --color-background: #F7F5F0;
+  --color-surface: #FFFEFA;
+  --color-surfaceMuted: #EFECE5;
+  --color-surface-muted: #EFECE5;
+  --color-textPrimary: #242321;
+  --color-text-primary: #242321;
+  --color-textSecondary: #625E58;
+  --color-text-secondary: #625E58;
+  --color-textDisabled: #76716A;
+  --color-text-disabled: #76716A;
+  --color-borderSubtle: #DED9CF;
+  --color-border-subtle: #DED9CF;
+  --color-controlBorder: #817A70;
+  --color-control-border: #817A70;
+  
+  --color-accent: #6B4EFF;
+  --color-accent-pressed: #5439D6;
+  --color-accent-subtle: #EEE9FF;
+  --color-onAccent: #FFFFFF;
+  --color-on-accent: #FFFFFF;
+  
+  --color-success: #286346;
+  --color-success-subtle: #E7F1E9;
+  --color-warning: #805500;
+  --color-warning-subtle: #FFF1D6;
+  --color-error: #AD3434;
+  --color-error-subtle: #FBEAEA;
+
+  --radius-control: 14px;
+  --radius-card: 20px;
+  --radius-sheet: 28px;
+  --radius-chip: 9999px;
+
+  --shadow-subtle: 0 4px 16px rgba(0, 0, 0, 0.06);
+}
 
 @layer base {
-  :root {
-    --background: #F7F5F0;
-    --surface: #FFFEFA;
-    --surface-muted: #EFECE5;
-    --text-primary: #242321;
-    --text-secondary: #625E58;
-    --text-disabled: #76716A;
-    --border-subtle: #DED9CF;
-    --control-border: #817A70;
-    --accent: #6B4EFF;
-    --accent-pressed: #5439D6;
-    --accent-subtle: #EEE9FF;
-    --on-accent: #FFFFFF;
-    --success: #286346;
-    --success-subtle: #E7F1E9;
-    --warning: #805500;
-    --warning-subtle: #FFF1D6;
-    --error: #AD3434;
-    --error-subtle: #FBEAEA;
-  }
-
   body {
     background-color: #F7F5F0;
     color: #242321;
